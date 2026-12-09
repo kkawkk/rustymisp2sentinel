@@ -1,18 +1,29 @@
+# Keeps GitHub Actions, the Docker base images and Rust crates up to date
+# by opening pull requests automatically.
 version: 2
 updates:
-  # Cargo (Rust package manager)
-  - package-ecosystem: "cargo"
-    directory: "/"
+  - package-ecosystem: github-actions
+    directory: /
     schedule:
-      interval: "weekly"
-      day: "monday"
+      interval: weekly
+
+  # Base images in the Dockerfile are pinned by digest; a rebuilt image
+  # (e.g. Debian security fixes) shows up as a PR.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
       time: "03:00"
-    # Optional: customize update behavior
     open-pull-requests-limit: 10
-    rebase-strategy: "auto"
+    rebase-strategy: auto
     commit-message:
-      prefix: "chore"
-      include: "scope"
-    # Optional: allow/ignore specific versions
+      prefix: chore
+      include: scope
     allow:
-      - dependency-type: "all"
+      - dependency-type: all
