@@ -1,0 +1,6 @@
+*
+!Cargo.toml
+!Cargo.lock
+!misp2sentinel-core/
+!misp2sentinel-cli/
+**/target

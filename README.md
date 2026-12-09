@@ -99,6 +99,27 @@ Output as follows:
 
 ![](/example_run.png)
 
+## Container image
+
+Images are published to GitHub Container Registry for every release:
+
+```bash
+docker run --rm \
+  -e MISP_URL=https://misp.example -e MISP_API_KEY=... \
+  -e SENTINEL_WORKSPACE_ID=... -e AZURE_TENANT_ID=... \
+  -e AZURE_CLIENT_ID=... -e AZURE_CLIENT_SECRET=... \
+  -e LOG_JSON=true \
+  ghcr.io/<owner>/rustymisp2sentinel:latest
+```
+
+The image is distroless, runs as a non-root user and has no shell. Configure it with
+the environment variables below, or mount a `config.toml` and set `CONFIG_PATH`.
+The process runs one sync and exits, which suits a scheduled job (for example a
+Kubernetes CronJob or an Azure Container Apps job). Do not let runs overlap: they
+share the Sentinel API rate limit of the workspace.
+
+Tags: `1.2.3`, `1.2`, `1` and `latest` follow releases, `edge` follows `main`.
+
 ## Documentation
 
 - **[Filter Configuration Guide](docs/FILTERS.md)** - How to configure MISP event filters
