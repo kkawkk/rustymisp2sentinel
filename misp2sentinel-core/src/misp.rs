@@ -826,23 +826,6 @@ impl MispAttribute {
         self.to_ids && ACTIONABLE_TYPES.contains(&self.attr_type.as_str())
     }
 
-    /// Get the observable type for STIX pattern generation
-    pub fn get_observable_type(&self) -> Option<crate::stix::ObservableType> {
-        use crate::stix::ObservableType;
-
-        match self.attr_type.as_str() {
-            "ip-src" | "ip-dst" => Some(ObservableType::IPv4Addr), // Simplified
-            "domain" | "hostname" => Some(ObservableType::DomainName),
-            "url" => Some(ObservableType::Url),
-            "email-src" | "email-dst" => Some(ObservableType::EmailAddr),
-            "md5" | "sha1" | "sha256" | "sha512" | "ssdeep" | "imphash" | "filename|md5"
-            | "filename|sha1" | "filename|sha256" | "filename|sha512" | "filename|ssdeep"
-            | "filename|imphash" => Some(ObservableType::File),
-            "regkey" | "regkey|value" => Some(ObservableType::WindowsRegistryKey),
-            _ => None,
-        }
-    }
-
     /// Extract hash type from attribute type
     pub fn get_hash_type(&self) -> Option<&str> {
         match self.attr_type.as_str() {

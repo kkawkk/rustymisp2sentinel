@@ -815,7 +815,11 @@ impl Syncer {
         let valid_until = expiry(
             valid_from,
             now,
-            self.get_expiration_days(attr),
+            expiration_days(
+                &pattern,
+                &self.config.sync.type_expiration,
+                self.config.sync.days_to_expire,
+            ),
             &self.config.sync.days_to_expire_start,
         );
 
@@ -868,24 +872,6 @@ impl Syncer {
         });
 
         Ok(indicator)
-    }
-
-    /// Get expiration days for an attribute type
-    fn get_expiration_days(&self, attr: &MispAttribute) -> u32 {
-        // Check type-specific expiration
-        if let Some(observable_type) = attr.get_observable_type() {
-            if let Some(&days) = self
-                .config
-                .sync
-                .type_expiration
-                .get(observable_type.type_name())
-            {
-                return days;
-            }
-        }
-
-        // Default expiration
-        self.config.sync.days_to_expire
     }
 
     /// Check if an attribute type should be included
@@ -1040,6 +1026,31 @@ fn attribute_valid_from(
         .unwrap_or(now)
 }
 
+/// STIX object type a pattern starts with: "[ipv6-addr:value = '…']" gives
+/// "ipv6-addr". This is the type of what is actually matched, whatever the
+/// MISP attribute type was (ip-dst|port, domain|ip, filename|sha256, …).
+fn pattern_object_type(pattern: &str) -> Option<&str> {
+    let rest = pattern.trim_start().trim_start_matches(['[', '(', ' ']);
+    let (object_type, _) = rest.split_once(':')?;
+    let valid = !object_type.is_empty()
+        && object_type
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    valid.then_some(object_type)
+}
+
+/// Lifetime in days: the `type_expiration` value for the pattern's STIX object
+/// type, else `default_days`.
+fn expiration_days(
+    pattern: &str,
+    type_expiration: &std::collections::HashMap<String, u32>,
+    default_days: u32,
+) -> u32 {
+    pattern_object_type(pattern)
+        .and_then(|t| type_expiration.get(t).copied())
+        .unwrap_or(default_days)
+}
+
 /// End of validity: `days` after valid_from ("valid_from", the default) or
 /// after now ("current_date").
 fn expiry(
@@ -1060,6 +1071,44 @@ fn expiry(
 mod expiry_tests {
     use super::*;
     use chrono::TimeZone;
+
+    #[test]
+    fn per_type_days_follow_the_generated_pattern() {
+        let map: std::collections::HashMap<String, u32> = [
+            ("ipv4-addr", 180),
+            ("ipv6-addr", 90),
+            ("domain-name", 120),
+            ("file", 365),
+            ("network-traffic", 30),
+            ("url", 365),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+        let cases = [
+            // ip-dst|port keeps only the address
+            ("[ipv4-addr:value = '1.2.3.4']", 180),
+            // ip-dst with an IPv6 value
+            ("[ipv6-addr:value = '2001:db8::1']", 90),
+            // domain|ip, hostname|port
+            ("[domain-name:value = 'evil.example']", 120),
+            // filename|sha256 and plain hashes
+            ("[file:hashes.'SHA-256' = 'ab12']", 365),
+            ("[file:name = 'a.exe' AND file:hashes.MD5 = 'cd34']", 365),
+            (
+                "[network-traffic:extensions.'ja3-ext'.ja3_hash = 'ef56']",
+                30,
+            ),
+            // a value containing another type's name does not matter
+            ("[domain-name:value = 'curl.se']", 120),
+            // no override for the type: default
+            ("[mutex:name = 'm']", 50),
+            ("not a pattern", 50),
+        ];
+        for (pattern, days) in cases {
+            assert_eq!(expiration_days(pattern, &map, 50), days, "{pattern}");
+        }
+    }
 
     #[test]
     fn expiry_counts_from_valid_from_by_default() {
