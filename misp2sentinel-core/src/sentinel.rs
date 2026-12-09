@@ -279,8 +279,7 @@ impl SentinelClient {
         let _ = self.get_access_token().await?;
 
         // Create batches
-        let batches: Vec<Vec<StixIndicator>> =
-            indicators.chunks(batch_size).map(|c| c.to_vec()).collect();
+        let batches: Vec<Vec<StixIndicator>> = into_batches(indicators, batch_size);
 
         let total_batches = batches.len();
         info!("Split into {} batches", total_batches);
@@ -418,8 +417,7 @@ impl SentinelClient {
         let _ = self.get_access_token().await?;
 
         // Create batches
-        let batches: Vec<Vec<StixIndicator>> =
-            indicators.chunks(batch_size).map(|c| c.to_vec()).collect();
+        let batches: Vec<Vec<StixIndicator>> = into_batches(indicators, batch_size);
 
         let total_batches = batches.len();
         info!("Split into {} batches", total_batches);
@@ -885,5 +883,45 @@ mod regex_lite {
             // This is a simplified implementation
             Box::leak(self.value.to_string().into_boxed_str())
         }
+    }
+}
+
+/// Split indicators into batches by moving them, not cloning: `chunks().to_vec()`
+/// kept a second full copy of every indicator alive during the upload.
+fn into_batches(indicators: Vec<StixIndicator>, batch_size: usize) -> Vec<Vec<StixIndicator>> {
+    let batch_size = batch_size.max(1);
+    let mut batches = Vec::with_capacity(indicators.len().div_ceil(batch_size));
+    let mut iter = indicators.into_iter();
+    loop {
+        let batch: Vec<StixIndicator> = iter.by_ref().take(batch_size).collect();
+        if batch.is_empty() {
+            break;
+        }
+        batches.push(batch);
+    }
+    batches
+}
+
+#[cfg(test)]
+mod batch_tests {
+    use super::*;
+
+    fn ind(n: usize) -> StixIndicator {
+        StixIndicator::new(
+            format!("[ipv4-addr:value = '10.0.0.{}']", n),
+            "stix".to_string(),
+            chrono::Utc::now(),
+        )
+    }
+
+    #[test]
+    fn into_batches_keeps_order_and_sizes() {
+        let batches = into_batches((0..250).map(ind).collect(), 100);
+        assert_eq!(
+            batches.iter().map(|b| b.len()).collect::<Vec<_>>(),
+            vec![100, 100, 50]
+        );
+        assert!(batches[2][49].pattern.contains("10.0.0.249"));
+        assert!(into_batches(Vec::new(), 100).is_empty());
     }
 }
