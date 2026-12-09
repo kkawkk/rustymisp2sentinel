@@ -93,7 +93,7 @@ jobs:
           cp target/x86_64-unknown-linux-musl/release/misp2sentinel dist/misp2sentinel-cli-linux-x64-static
           cp target/x86_64-unknown-linux-gnu/release/misp2sentinel dist/misp2sentinel-cli-linux-x64
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ci-binaries-${{ github.sha }}
           path: dist/
@@ -122,7 +122,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist
           Copy-Item target/x86_64-pc-windows-msvc/release/misp2sentinel.exe dist/misp2sentinel-cli-windows-x64.exe
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ci-binaries-windows-${{ github.sha }}
           path: dist/
