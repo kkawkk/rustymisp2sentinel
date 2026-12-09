@@ -59,8 +59,9 @@ client_secret = ""
 workspace_id = ""
 # Source system name (default: "MISP")
 source_system = "MISP"
-# API version (default: "2022-07-01" - matches Python)
-api_version = "2022-07-01"
+# STIX Objects upload API version (default: "2024-02-01-preview").
+# "2022-07-01" belongs to the legacy Upload Indicators API and is not valid here.
+api_version = "2024-02-01-preview"
 
 [sync]
 # Days until indicators expire (default: 50, matches Python)
