@@ -17,6 +17,7 @@ This fork of [lnfernux/rustymisp2sentinel](https://github.com/lnfernux/rustymisp
 | Environment always overrides | Every setting can be set by an environment variable, and the variables override a config file (including one given with `--config`). Upstream ignored 15 of them when a file was loaded. `MISP_FILTER_CUSTOM` is new. |
 | Attribute type selection | Send `all` supported MISP attribute types or only a chosen list (`include_types`, `exclude_types`), as a string or array in the config file or as environment variables. Type names are checked at startup. |
 | `last` filter removed | MISP matches `last` against the same field as `publish_timestamp`, so only `publish_timestamp` is kept. A config that still sets `last` or `MISP_FILTER_LAST` stops with an error instead of silently falling back to the default window. |
+| Key Vault without the Azure SDK | Secrets are read with plain HTTPS calls, using the app registration, managed identity (Container Apps, App Service, VMs) or the Azure CLI. Upstream only supported Azure CLI / azd logins, which do not exist in a container. Dropping the SDK removes OpenSSL and about 40 crates. |
 | API version | The example config uses the STIX Objects API version `2024-02-01-preview`. |
 | Container image and CI | Distroless non-root image built with `cargo-auditable`, published to GHCR on tags with SBOM and provenance. Release binaries, Trivy scanning, and Dependabot for Cargo, Actions and Docker. |
 
@@ -217,6 +218,33 @@ Use `MISP_FILTER_PUBLISH_TIMESTAMP` for the window, not `MISP_FILTER_TIMESTAMP`:
 - Editing an attribute (for example its `to_ids` flag) unpublishes the event and
   does not change `publish_timestamp`. With `published: true` (the default) the
   change is picked up once the event is published again.
+
+### Azure Key Vault
+
+The MISP API key and the Sentinel client secret can be read from Key Vault
+instead of being passed in. A secret is read only when its value is not
+already set.
+
+| Variable | Description |
+|----------|-------------|
+| `AZURE_KEYVAULT_URL` | Vault URL, e.g. `https://my-vault.vault.azure.net` |
+| `KEYVAULT_MISP_API_KEY_SECRET` | Name of the secret holding the MISP API key |
+| `KEYVAULT_SENTINEL_CLIENT_SECRET` | Name of the secret holding the app registration's client secret |
+| `KEYVAULT_CREDENTIAL` | `auto` (default), `client_secret`, `managed_identity` or `azure_cli` |
+| `KEYVAULT_MANAGED_IDENTITY_CLIENT_ID` | Client ID of a user-assigned managed identity (default: system-assigned) |
+
+With `auto`, the tool uses the first credential that works:
+
+1. the app registration, when its client secret is already set (for example
+   when only the MISP API key is kept in Key Vault);
+2. managed identity: the identity endpoint of Azure Container Apps, App
+   Service and Functions, or the instance metadata service on Azure VMs;
+3. the Azure CLI, after `az login`, for local runs.
+
+The identity needs the *Key Vault Secrets User* role (or a get-secret access
+policy) on the vault. On Azure Container Apps you can also skip this and
+reference the Key Vault secrets as container app secrets mapped to
+`MISP_API_KEY` and `AZURE_CLIENT_SECRET`.
 
 ### Sync settings added in this fork
 

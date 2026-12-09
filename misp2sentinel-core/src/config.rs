@@ -262,6 +262,16 @@ pub struct KeyVaultConfig {
 
     /// Secret name for Sentinel client secret
     pub sentinel_client_secret: Option<String>,
+
+    /// How to authenticate to Key Vault: "auto" (default: client secret if
+    /// set, then managed identity, then Azure CLI), "client_secret",
+    /// "managed_identity" or "azure_cli"
+    #[serde(default)]
+    pub credential: Option<String>,
+
+    /// Client ID of a user-assigned managed identity (default: system-assigned)
+    #[serde(default)]
+    pub managed_identity_client_id: Option<String>,
 }
 
 // Default value functions
@@ -553,6 +563,8 @@ impl Config {
                         vault_url: url,
                         misp_api_key_secret: None,
                         sentinel_client_secret: None,
+                        credential: None,
+                        managed_identity_client_id: None,
                     })
                 }
             }
@@ -563,76 +575,48 @@ impl Config {
                 "KEYVAULT_SENTINEL_CLIENT_SECRET",
                 &mut kv.sentinel_client_secret,
             );
+            env_opt_string("KEYVAULT_CREDENTIAL", &mut kv.credential);
+            env_opt_string(
+                "KEYVAULT_MANAGED_IDENTITY_CLIENT_ID",
+                &mut kv.managed_identity_client_id,
+            );
         }
 
         Ok(())
     }
 
-    /// Load secrets from Azure Key Vault
+    /// Load the MISP API key and the Sentinel client secret from Azure Key
+    /// Vault, for each one that has a secret name configured and is not set yet.
     pub async fn load_keyvault_secrets(&mut self) -> Result<()> {
-        use azure_security_keyvault_secrets::models::Secret;
-
         let kv_config = match &self.keyvault {
             Some(kv) => kv.clone(),
             None => return Ok(()),
         };
+        let need_misp = kv_config.misp_api_key_secret.is_some() && self.misp.api_key.is_empty();
+        let need_sentinel =
+            kv_config.sentinel_client_secret.is_some() && self.sentinel.client_secret.is_empty();
+        if !need_misp && !need_sentinel {
+            return Ok(());
+        }
 
         info!(
             "Loading secrets from Azure Key Vault: {}",
             kv_config.vault_url
         );
+        let client = crate::keyvault::KeyVaultClient::connect(&kv_config, &self.sentinel).await?;
 
-        let credential = azure_identity::DeveloperToolsCredential::new(None)
-            .map_err(|e| Error::KeyVault(format!("Failed to create credential: {}", e)))?;
-        let client = azure_security_keyvault_secrets::SecretClient::new(
-            &kv_config.vault_url,
-            credential,
-            None, // default options
-        )
-        .map_err(|e| Error::KeyVault(format!("Failed to create Key Vault client: {}", e)))?;
-
-        // Load MISP API key if configured
-        if let Some(secret_name) = &kv_config.misp_api_key_secret {
-            if self.misp.api_key.is_empty() {
-                match client.get_secret(secret_name, None).await {
-                    Ok(response) => {
-                        let secret: Secret = response.into_model().map_err(|e| {
-                            Error::KeyVault(format!("Failed to parse secret: {}", e))
-                        })?;
-                        self.misp.api_key = secret.value.clone().unwrap_or_default();
-                        info!("Loaded MISP API key from Key Vault");
-                    }
-                    Err(e) => {
-                        return Err(Error::KeyVault(format!(
-                            "Failed to load MISP API key: {}",
-                            e
-                        )));
-                    }
-                }
+        if need_misp {
+            if let Some(name) = &kv_config.misp_api_key_secret {
+                self.misp.api_key = client.get_secret(name).await?;
+                info!("Loaded MISP API key from Key Vault");
             }
         }
-
-        // Load Sentinel client secret if configured
-        if let Some(secret_name) = &kv_config.sentinel_client_secret {
-            if self.sentinel.client_secret.is_empty() {
-                match client.get_secret(secret_name, None).await {
-                    Ok(response) => {
-                        let secret: Secret = response.into_model().map_err(|e| {
-                            Error::KeyVault(format!("Failed to parse secret: {}", e))
-                        })?;
-                        self.sentinel.client_secret = secret.value.clone().unwrap_or_default();
-                        info!("Loaded Sentinel client secret from Key Vault");
-                    }
-                    Err(e) => {
-                        return Err(Error::KeyVault(format!(
-                            "Failed to load Sentinel client secret: {}",
-                            e
-                        )));
-                    }
-                }
+        if need_sentinel {
+            if let Some(name) = &kv_config.sentinel_client_secret {
+                self.sentinel.client_secret = client.get_secret(name).await?;
+                info!("Loaded Sentinel client secret from Key Vault");
             }
         }
-
         Ok(())
     }
 

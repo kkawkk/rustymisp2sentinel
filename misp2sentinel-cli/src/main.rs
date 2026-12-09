@@ -72,7 +72,6 @@ async fn main() -> Result<()> {
 
     // Load secrets from Key Vault if configured
     if config.keyvault.is_some() {
-        info!("Loading secrets from Azure Key Vault");
         config.load_keyvault_secrets().await?;
     }
 
@@ -155,11 +154,19 @@ fn load_config(args: &Args) -> Result<Config> {
         config.sentinel.workspace_id = workspace_id.clone();
     }
     if let Some(ref keyvault_url) = args.keyvault_url {
-        config.keyvault = Some(misp2sentinel_core::KeyVaultConfig {
-            vault_url: keyvault_url.clone(),
-            misp_api_key_secret: Some("misp-api-key".to_string()),
-            sentinel_client_secret: Some("sentinel-client-secret".to_string()),
-        });
+        // Keep secret names and credential settings from the file or environment
+        match config.keyvault.as_mut() {
+            Some(kv) => kv.vault_url = keyvault_url.clone(),
+            None => {
+                config.keyvault = Some(misp2sentinel_core::KeyVaultConfig {
+                    vault_url: keyvault_url.clone(),
+                    misp_api_key_secret: Some("misp-api-key".to_string()),
+                    sentinel_client_secret: Some("sentinel-client-secret".to_string()),
+                    credential: None,
+                    managed_identity_client_id: None,
+                })
+            }
+        }
     }
 
     Ok(config)

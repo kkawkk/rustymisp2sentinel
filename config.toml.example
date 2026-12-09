@@ -150,8 +150,19 @@ include_types = "all"
 # "domain-name" = 180
 # "url" = 365
 
-# Optional: Key Vault integration for secrets
+# Optional: read the MISP API key and/or the Sentinel client secret from Azure
+# Key Vault. A secret is only read when its value is not already set.
+# credential: "auto" (default) tries the Sentinel client secret if it is set,
+# then managed identity (Container Apps / App Service, or the VM metadata
+# service), then the Azure CLI (az login). Or force one: "client_secret",
+# "managed_identity", "azure_cli". The identity needs the "Key Vault Secrets
+# User" role (or a get-secret access policy) on the vault.
+# Env: AZURE_KEYVAULT_URL, KEYVAULT_MISP_API_KEY_SECRET,
+# KEYVAULT_SENTINEL_CLIENT_SECRET, KEYVAULT_CREDENTIAL,
+# KEYVAULT_MANAGED_IDENTITY_CLIENT_ID
 # [keyvault]
 # vault_url = "https://your-keyvault.vault.azure.net"
 # misp_api_key_secret = "misp-api-key"
 # sentinel_client_secret = "sentinel-client-secret"
+# credential = "auto"
+# managed_identity_client_id = "<client ID of a user-assigned identity>"
