@@ -97,6 +97,11 @@ impl Syncer {
         let convert_duration = convert_start.elapsed();
         convert_pb.finish_and_clear();
 
+        // Raw MISP events are not needed after conversion: free them before the
+        // (possibly long, rate-limited) upload phase.
+        let events_count = events.len();
+        drop(events);
+
         let conversion_rate = indicators.len() as f64 / convert_duration.as_secs_f64().max(0.001);
         self.progress.println(&format!(
             "✓ Converted to {} STIX indicators in {:.2}s ({:.0} ind/sec)",
@@ -118,7 +123,7 @@ impl Syncer {
                 total_duration.as_secs_f64()
             );
             self.progress.print_dry_run_summary(
-                events.len(),
+                events_count,
                 indicators.len(),
                 total_duration.as_secs_f64(),
             );
@@ -140,7 +145,7 @@ impl Syncer {
             info!("{}", estimated_msg);
 
             return Ok(SyncResult {
-                events_processed: events.len(),
+                events_processed: events_count,
                 indicators_created: indicators.len(),
                 upload_stats: None,
             });
@@ -195,7 +200,7 @@ impl Syncer {
         );
 
         self.progress.print_summary(
-            events.len(),
+            events_count,
             upload_stats.total_indicators,
             upload_stats.successful,
             upload_stats.failed,
@@ -203,7 +208,7 @@ impl Syncer {
         );
 
         Ok(SyncResult {
-            events_processed: events.len(),
+            events_processed: events_count,
             indicators_created: upload_stats.total_indicators,
             upload_stats: Some(upload_stats),
         })
