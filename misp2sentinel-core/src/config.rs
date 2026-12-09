@@ -55,6 +55,11 @@ pub struct MispConfig {
     /// Maximum number of events to fetch (None = unlimited)
     #[serde(default)]
     pub max_events: Option<u32>,
+
+    /// Retries for a MISP page after a network error, timeout, 5xx/429/408 or a
+    /// broken response, with 2 s, 4 s, 8 s ... backoff (default: 3)
+    #[serde(default = "default_page_retries")]
+    pub page_retries: u32,
 }
 
 /// MISP event filters
@@ -249,6 +254,10 @@ pub struct KeyVaultConfig {
 }
 
 // Default value functions
+fn default_page_retries() -> u32 {
+    3
+}
+
 fn default_true() -> bool {
     true
 }
@@ -307,6 +316,7 @@ impl Default for MispConfig {
             filters: MispFilters::default(),
             page_limit: default_page_limit(),
             max_events: None,
+            page_retries: default_page_retries(),
         }
     }
 }
@@ -428,6 +438,9 @@ impl Config {
                     .map(|v| v.parse().ok())
                     .ok()
                     .flatten(),
+                page_retries: env::var("MISP_PAGE_RETRIES")
+                    .map(|v| v.parse().unwrap_or(default_page_retries()))
+                    .unwrap_or_else(|_| default_page_retries()),
             },
             sentinel: SentinelConfig {
                 tenant_id: env::var("AZURE_TENANT_ID")
@@ -608,6 +621,9 @@ impl Config {
         }
         if let Ok(val) = env::var("MISP_MAX_EVENTS") {
             config.misp.max_events = val.parse().ok();
+        }
+        if let Ok(val) = env::var("MISP_PAGE_RETRIES") {
+            config.misp.page_retries = val.parse().unwrap_or(default_page_retries());
         }
 
         // Override Sentinel settings

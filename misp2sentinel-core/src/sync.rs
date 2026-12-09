@@ -14,7 +14,7 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
-use tracing::{debug, info, warn};
+use tracing::{debug, error, info, warn};
 
 use crate::config::Config;
 use crate::error::{Error, Result};
@@ -223,6 +223,12 @@ impl Syncer {
     /// Only the current group's events and indicators are in memory. Patterns
     /// already sent in this run are remembered as 64-bit hashes, so duplicates
     /// across pages are still skipped.
+    ///
+    /// A page that fails even after its retries does not stop the run: the
+    /// other pages are processed, the failed ones are tried once more at the
+    /// end, and if any still fail the run returns an error listing them.
+    /// Indicator IDs are derived from MISP attribute UUIDs, so the next run
+    /// fills the gap without creating duplicates.
     async fn run_streaming(&mut self) -> Result<SyncResult> {
         let total_start = Instant::now();
         info!("Starting MISP to Sentinel synchronization (streaming pages)");
@@ -231,110 +237,141 @@ impl Syncer {
         let max_events = self.config.misp.max_events.map(|m| m as usize);
         let dry_run = self.config.sync.dry_run;
 
-        let upload_pb = self.progress.create_upload_progress(0);
-        let batch_pb = self.progress.create_batch_progress(0);
-        let hidden_pb = indicatif::ProgressBar::hidden();
-
-        let mut seen: HashSet<u64> = HashSet::new();
-        let mut totals = UploadStats::default();
-        let mut events_count = 0usize;
-        let mut indicators_count = 0usize;
+        let mut st = StreamState {
+            seen: HashSet::new(),
+            totals: UploadStats::default(),
+            events_count: 0,
+            indicators_count: 0,
+            upload_pb: self.progress.create_upload_progress(0),
+            batch_pb: self.progress.create_batch_progress(0),
+        };
+        let mut failed_pages: Vec<u32> = Vec::new();
         let mut page = 1u32;
 
         loop {
-            let (mut events, mut more) = self
+            let fetched = self
                 .misp_client
                 .fetch_page_group(&self.config.misp, page, group)
-                .await?;
+                .await;
             page += group as u32;
+            failed_pages.extend(&fetched.failed);
 
+            let mut events = fetched.events;
+            let mut more = fetched.more;
             if let Some(max) = max_events {
-                if events_count + events.len() >= max {
-                    events.truncate(max - events_count);
+                if st.events_count + events.len() >= max {
+                    events.truncate(max - st.events_count);
                     more = false;
                 }
             }
-            events_count += events.len();
-
-            let converted = if self.config.sync.parallel_conversion {
-                self.convert_events_to_indicators_parallel_with_progress(&events, &hidden_pb)?
-            } else {
-                self.convert_events_to_indicators(&events)?
-            };
-            drop(events);
-
-            let indicators: Vec<StixIndicator> = converted
-                .into_iter()
-                .filter(|i| seen.insert(pattern_hash(&i.pattern)))
-                .collect();
-            indicators_count += indicators.len();
-
-            if !indicators.is_empty() && !dry_run {
-                upload_pb.inc_length(indicators.len() as u64);
-                batch_pb.inc_length(
-                    indicators
-                        .len()
-                        .div_ceil(self.config.sync.batch_size.max(1)) as u64,
-                );
-
-                let sentinel_client = self
-                    .sentinel_client
-                    .as_mut()
-                    .ok_or_else(|| Error::Config("Sentinel client not initialized".into()))?;
-                let stats = sentinel_client
-                    .upload_indicators_concurrent_with_progress(
-                        indicators,
-                        self.config.sync.batch_size,
-                        self.config.sync.requests_per_minute,
-                        self.config.sync.concurrent_uploads,
-                        upload_pb.clone(),
-                        batch_pb.clone(),
-                    )
-                    .await?;
-                totals.total_indicators += stats.total_indicators;
-                totals.successful += stats.successful;
-                totals.failed += stats.failed;
-                totals.requests_made += stats.requests_made;
-            }
-
-            info!(
-                "Processed {} events so far, {} unique indicators",
-                events_count, indicators_count
-            );
+            self.process_events(events, &mut st).await?;
             if !more {
                 break;
             }
         }
-        upload_pb.finish_and_clear();
-        batch_pb.finish_and_clear();
+
+        // Second chance for pages that failed during the main pass.
+        let mut still_failed = Vec::new();
+        for p in failed_pages {
+            info!("Retrying failed MISP page {}", p);
+            match self.misp_client.refetch_page(&self.config.misp, p).await {
+                Ok(events) => self.process_events(events, &mut st).await?,
+                Err(e) => {
+                    error!("MISP page {} failed again: {}", p, e);
+                    still_failed.push(p);
+                }
+            }
+        }
+        st.upload_pb.finish_and_clear();
+        st.batch_pb.finish_and_clear();
 
         let total_duration = total_start.elapsed();
         if dry_run {
             self.progress.print_dry_run_summary(
-                events_count,
-                indicators_count,
+                st.events_count,
+                st.indicators_count,
                 total_duration.as_secs_f64(),
             );
-            return Ok(SyncResult {
-                events_processed: events_count,
-                indicators_created: indicators_count,
-                upload_stats: None,
-            });
+        } else {
+            info!("Total sync time: {:.2}s", total_duration.as_secs_f64());
+            self.progress.print_summary(
+                st.events_count,
+                st.totals.total_indicators,
+                st.totals.successful,
+                st.totals.failed,
+                total_duration.as_secs_f64(),
+            );
         }
 
-        info!("Total sync time: {:.2}s", total_duration.as_secs_f64());
-        self.progress.print_summary(
-            events_count,
-            totals.total_indicators,
-            totals.successful,
-            totals.failed,
-            total_duration.as_secs_f64(),
-        );
+        if !still_failed.is_empty() {
+            return Err(Error::MispApi(format!(
+                "{} MISP page(s) could not be fetched: {:?}. Everything else was uploaded; \
+                 the next run will pick these up.",
+                still_failed.len(),
+                still_failed
+            )));
+        }
+
         Ok(SyncResult {
-            events_processed: events_count,
-            indicators_created: totals.total_indicators,
-            upload_stats: Some(totals),
+            events_processed: st.events_count,
+            indicators_created: if dry_run {
+                st.indicators_count
+            } else {
+                st.totals.total_indicators
+            },
+            upload_stats: if dry_run { None } else { Some(st.totals) },
         })
+    }
+
+    /// Convert one batch of events, skip patterns already sent in this run, and
+    /// upload the rest (unless dry run).
+    async fn process_events(&mut self, events: Vec<MispEvent>, st: &mut StreamState) -> Result<()> {
+        st.events_count += events.len();
+        let hidden_pb = indicatif::ProgressBar::hidden();
+        let converted = if self.config.sync.parallel_conversion {
+            self.convert_events_to_indicators_parallel_with_progress(&events, &hidden_pb)?
+        } else {
+            self.convert_events_to_indicators(&events)?
+        };
+        drop(events);
+
+        let indicators: Vec<StixIndicator> = converted
+            .into_iter()
+            .filter(|i| st.seen.insert(pattern_hash(&i.pattern)))
+            .collect();
+        st.indicators_count += indicators.len();
+
+        if !indicators.is_empty() && !self.config.sync.dry_run {
+            st.upload_pb.inc_length(indicators.len() as u64);
+            st.batch_pb.inc_length(
+                indicators
+                    .len()
+                    .div_ceil(self.config.sync.batch_size.max(1)) as u64,
+            );
+            let sentinel_client = self
+                .sentinel_client
+                .as_mut()
+                .ok_or_else(|| Error::Config("Sentinel client not initialized".into()))?;
+            let stats = sentinel_client
+                .upload_indicators_concurrent_with_progress(
+                    indicators,
+                    self.config.sync.batch_size,
+                    self.config.sync.requests_per_minute,
+                    self.config.sync.concurrent_uploads,
+                    st.upload_pb.clone(),
+                    st.batch_pb.clone(),
+                )
+                .await?;
+            st.totals.total_indicators += stats.total_indicators;
+            st.totals.successful += stats.successful;
+            st.totals.failed += stats.failed;
+            st.totals.requests_made += stats.requests_made;
+        }
+        info!(
+            "Processed {} events so far, {} unique indicators",
+            st.events_count, st.indicators_count
+        );
+        Ok(())
     }
 
     /// Convert MISP events to STIX indicators (sequential)
@@ -842,6 +879,16 @@ impl SyncResult {
             }
         }
     }
+}
+
+/// Running state of a streaming sync
+struct StreamState {
+    seen: HashSet<u64>,
+    totals: UploadStats,
+    events_count: usize,
+    indicators_count: usize,
+    upload_pb: indicatif::ProgressBar,
+    batch_pb: indicatif::ProgressBar,
 }
 
 /// 64-bit hash of a STIX pattern, for run-wide de-duplication without keeping

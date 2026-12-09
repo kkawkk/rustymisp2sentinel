@@ -14,6 +14,11 @@ verify_tls = true
 page_limit = 100
 # Maximum events to fetch (optional, default: unlimited)
 # max_events = 1000
+# Retries for a MISP page after a network error, timeout, 5xx/429/408 or broken
+# response, with 2 s, 4 s, 8 s ... backoff (default: 3). With stream_pages, a page
+# that still fails is tried again at the end of the run; if it fails again the run
+# exits with an error after uploading everything else.
+page_retries = 3
 
 [misp.filters]
 # Only fetch published events (default: true)

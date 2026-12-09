@@ -11,7 +11,7 @@
 use futures::stream::{self, StreamExt};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use tracing::{debug, info, warn};
+use tracing::{debug, error, info, warn};
 
 use crate::config::MispConfig;
 use crate::error::{Error, Result};
@@ -121,38 +121,61 @@ impl MispClient {
     }
 
     /// Fetch one group of pages (`first_page` .. `first_page + concurrent_fetches`)
-    /// concurrently, in page order. Returns the events and whether more pages may
-    /// follow (every page in the group was full).
+    /// concurrently, in page order.
+    ///
+    /// A page that still fails after its retries does not stop the group: it is
+    /// returned in `PageGroup::failed` so the caller can try it again later.
     pub async fn fetch_page_group(
         &self,
         config: &MispConfig,
         first_page: u32,
         concurrent_fetches: usize,
-    ) -> Result<(Vec<MispEvent>, bool)> {
+    ) -> PageGroup {
         let limit = config.page_limit;
         let n = concurrent_fetches.max(1) as u32;
-        let pages: Vec<Result<Vec<MispEvent>>> = stream::iter(first_page..first_page + n)
-            .map(|p| self.fetch_page(config, p, limit))
+        let results: Vec<(u32, Result<Vec<MispEvent>>)> = stream::iter(first_page..first_page + n)
+            .map(|p| async move { (p, self.fetch_page(config, p, limit).await) })
             .buffered(n as usize)
             .collect()
             .await;
 
-        let mut events = Vec::new();
-        let mut more = true;
-        for page in pages {
-            let page = page?;
-            if page.len() < limit as usize {
-                more = false;
+        let mut group = PageGroup {
+            events: Vec::new(),
+            more: true,
+            failed: Vec::new(),
+        };
+        for (page, result) in results {
+            match result {
+                Ok(events) => {
+                    if events.len() < limit as usize {
+                        group.more = false;
+                    }
+                    group.events.extend(events);
+                }
+                Err(e) => {
+                    error!("MISP page {} failed after retries: {}", page, e);
+                    group.failed.push(page);
+                }
             }
-            events.extend(page);
+        }
+        // Every page failed: MISP is probably unreachable, and paging on would
+        // never find an empty page to stop at.
+        if group.failed.len() == n as usize {
+            group.more = false;
         }
         info!(
-            "Fetched pages {}..{}: {} events",
+            "Fetched pages {}..{}: {} events, {} failed",
             first_page,
             first_page + n - 1,
-            events.len()
+            group.events.len(),
+            group.failed.len()
         );
-        Ok((events, more))
+        group
+    }
+
+    /// Fetch one page (with retries), for a second attempt at a failed page.
+    pub async fn refetch_page(&self, config: &MispConfig, page: u32) -> Result<Vec<MispEvent>> {
+        self.fetch_page(config, page, config.page_limit).await
     }
 
     /// Fetch events concurrently with configurable concurrency
@@ -244,13 +267,44 @@ impl MispClient {
         Ok(all_events)
     }
 
-    /// Fetch a single page of events
+    /// Fetch a single page of events, retrying transient failures
+    /// (network errors, timeouts, 5xx/429/408, broken JSON) with 2 s, 4 s, 8 s ...
+    /// backoff, up to `config.page_retries` times.
     async fn fetch_page(
         &self,
         config: &MispConfig,
         page: u32,
         limit: u32,
     ) -> Result<Vec<MispEvent>> {
+        let mut attempt = 0u32;
+        loop {
+            match self.fetch_page_once(config, page, limit).await {
+                Ok(events) => return Ok(events),
+                Err((e, true)) if attempt < config.page_retries => {
+                    attempt += 1;
+                    let wait = std::time::Duration::from_secs(2u64 << (attempt - 1).min(5));
+                    warn!(
+                        "MISP page {} failed ({}), retry {}/{} in {}s",
+                        page,
+                        e,
+                        attempt,
+                        config.page_retries,
+                        wait.as_secs()
+                    );
+                    tokio::time::sleep(wait).await;
+                }
+                Err((e, _)) => return Err(e),
+            }
+        }
+    }
+
+    /// One attempt at a page. The error says whether a retry may help.
+    async fn fetch_page_once(
+        &self,
+        config: &MispConfig,
+        page: u32,
+        limit: u32,
+    ) -> std::result::Result<Vec<MispEvent>, (Error, bool)> {
         debug!("Fetching MISP events page {} (limit: {})", page, limit);
 
         let request_body = self.build_search_request(&config.filters, page, limit);
@@ -264,21 +318,24 @@ impl MispClient {
             .json(&request_body)
             .send()
             .await
-            .map_err(|e| Error::MispApi(format!("Request failed: {}", e)))?;
+            .map_err(|e| (Error::MispApi(format!("Request failed: {}", e)), true))?;
 
         if !response.status().is_success() {
             let status = response.status();
+            let retryable = status.is_server_error() || matches!(status.as_u16(), 408 | 429);
             let text = response.text().await.unwrap_or_default();
-            return Err(Error::MispApi(format!(
-                "MISP API error ({}): {}",
-                status, text
-            )));
+            return Err((
+                Error::MispApi(format!("MISP API error ({}): {}", status, text)),
+                retryable,
+            ));
         }
 
-        let result: MispSearchResponse = response
-            .json()
-            .await
-            .map_err(|e| Error::MispApi(format!("Failed to parse response: {}", e)))?;
+        let result: MispSearchResponse = response.json().await.map_err(|e| {
+            (
+                Error::MispApi(format!("Failed to parse response: {}", e)),
+                true,
+            )
+        })?;
 
         Ok(result.response.into_iter().map(|w| w.event).collect())
     }
@@ -423,6 +480,16 @@ pub struct MispSearchResponse {
 pub struct MispEventWrapper {
     #[serde(rename = "Event")]
     pub event: MispEvent,
+}
+
+/// Result of fetching one group of MISP pages
+pub struct PageGroup {
+    /// Events from the pages that succeeded, in page order
+    pub events: Vec<MispEvent>,
+    /// Whether more pages may follow
+    pub more: bool,
+    /// Pages that still failed after their retries
+    pub failed: Vec<u32>,
 }
 
 /// MISP Event structure
