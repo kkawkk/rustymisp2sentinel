@@ -2,6 +2,21 @@
 
 High-performance Rust implementation for syncing threat intelligence from MISP to Microsoft Sentinel.
 
+## Changes in this fork
+
+This fork of [lnfernux/rustymisp2sentinel](https://github.com/lnfernux/rustymisp2sentinel) adds:
+
+| Change | What it does |
+|---|---|
+| Lower memory use | Events are freed right after STIX conversion, and indicators are moved into upload batches instead of copied. |
+| Page streaming | MISP pages are fetched, converted and uploaded a few at a time (`stream_pages`, on by default). Peak memory depends on `page_limit` × `concurrent_page_fetches`, not on the total number of events: about 270 MB for 1M attributes instead of 4.2 GB. |
+| 429 handling | A rate-limited batch is retried after `Retry-After`, and all upload workers pause together. Upstream counts a 429 batch as failed and drops it. |
+| MISP page recovery | A failed page is retried with backoff (`page_retries`, default 3), and pages that still fail are fetched again at the end of the run. If any page is still missing, the run exits with an error that lists it. |
+| Expiry from `valid_from` | `valid_until` is `valid_from` (MISP `first_seen`, else the attribute timestamp) plus `days_to_expire` or the per-type value from `type_expiration`. Indicators that have already expired are not uploaded. `days_to_expire_start = "current_date"` restores counting from the run date. |
+| `to_ids` revocation (opt-in) | With `SYNC_REVOKE_DISABLED_TO_IDS=true`, attributes whose `to_ids` was turned off within `to_ids_lookback` are uploaded again as `revoked` indicators with the same ID. This uses the upload API only, with no extra permissions. |
+| API version | The example config uses the STIX Objects API version `2024-02-01-preview`. |
+| Container image and CI | Distroless non-root image built with `cargo-auditable`, published to GHCR on tags with SBOM and provenance. Release binaries, Trivy scanning, and Dependabot for Cargo, Actions and Docker. |
+
 ## Prerequisites
 
 This project supports the [STIX Objects version of the Microsoft Sentinel Upload Indicators API](https://learn.microsoft.com/en-us/azure/sentinel/stix-objects-api/?wt.mc_id=SEC-MVP-5005030) and requires the following to be setup
@@ -173,47 +188,66 @@ Control which events are synced using environment variables.
 
 See [docs/FILTERS.md](docs/FILTERS.md) for full configuration options.
 
+### Sync settings added in this fork
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `SYNC_STREAM_PAGES` | `true` | Process MISP pages as they arrive instead of loading all events first |
+| `MISP_PAGE_RETRIES` | `3` | Retries per failed MISP page (backoff 2, 4, 8 s), plus one final pass |
+| `SYNC_DAYS_TO_EXPIRE` | `50` | Indicator lifetime in days, unless `type_expiration` sets one for the type |
+| `SYNC_DAYS_TO_EXPIRE_START` | `valid_from` | Count the lifetime from `valid_from`, or from the run date with `current_date` |
+| `SYNC_REQUESTS_PER_MINUTE` | `100` | Client-side upload rate; 429 responses are retried either way |
+| `SYNC_REVOKE_DISABLED_TO_IDS` | `false` | Set to `true` to revoke indicators whose `to_ids` was turned off |
+| `SYNC_TO_IDS_LOOKBACK` | `1d` | How far back to look for `to_ids` changes; keep it longer than the run interval |
+
 ## Performance & Benchmarks
 
-The Rust implementation is significantly faster than the Python version, primarily due to concurrent uploads and highly optimized STIX conversion.
+The upstream tool (`rusty`, commit `d034463`), [cudeso/misp2sentinel](https://github.com/cudeso/misp2sentinel)
+(`cudeso`, commit `adb066a`) and this fork were run against the same mock services:
+a MISP `restSearch` with paging, an Entra ID token endpoint and the Sentinel STIX
+Objects upload endpoint. The mock can add latency per request and enforce the real
+limit of 100 requests per minute with 429 responses. The dataset is generated:
+mixed attribute types, about 5 % not `to_ids`, about 3 % duplicate values, 20 % of
+attributes inside objects. Each tool ran unmodified in its own container, with wall
+time and peak RSS taken from `/usr/bin/time -v`.
 
-### Benchmark Results (10 Events)
+MISP's own query time is not included, and the mock checks only the required STIX
+fields, not that Sentinel accepts every pattern.
 
-| Metric | Python | Rust | Notes |
-|--------|--------|------|-------|
-| **Events fetched** | 10 | 10 | Same source |
-| **Indicators created** | 1507 | 1496 | ~0.7% variance (see below) |
-| **Upload success** | 1507 | 1496 | Both 100% |
-| **Upload errors** | 0 | 0 | N/A |
+### Time and memory, no API limit
 
-### Timing Breakdown
+This shows each tool's own speed, with no latency and no rate limit.
 
-| Phase | Python | Rust | Speedup |
-|-------|--------|------|---------|
-| MISP Fetch | 0.73s | 0.53s | 1.4x |
-| STIX Conversion | 1.21s | 0.003s | **~400x** |
-| Azure Auth | 0.44s | 0.15s | 2.9x |
-| Sentinel Upload | 120.23s | 23.31s | **5.2x** |
-| **TOTAL** | **122.61s** | **23.85s** | **5.14x faster** |
+| Attributes | cudeso | rusty (upstream) | this fork |
+|---|---|---|---|
+| 10k | 7.3 s / 75 MB | 0.8 s / 53 MB | 0.8 s / 42 MB |
+| 50k | 42 s / 176 MB | 1.3 s / 234 MB | 1.3 s / 142 MB |
+| 100k | 109 s / 219 MB | 1.8 s / 448 MB | 1.8 s / 168 MB |
+| 200k | 394 s / 234 MB | 3.0 s / 883 MB | 2.8 s / 189 MB |
+| 500k | not run | 6.5 s / 2.1 GB | 5.7 s / 219 MB |
+| 1M | not run | 12.2 s / 4.2 GB | 12.1 s / 273 MB |
 
-### Why Rust is Faster
+- cudeso's run time grows quadratically, because it deduplicates with a list lookup
+  (`value not in list`). It was not run above 200k.
+- Upstream rusty keeps the raw events, all indicators and a copy split into batches
+  in memory at once, about 4.5 KB per indicator.
+- This fork streams pages, so memory stays almost flat as volume grows.
+- cudeso uploads about 10 % fewer indicators by design: it skips `email-src` and
+  turns `filename|sha256` into a filename-only pattern.
 
-1. **Concurrent uploads**: Rust uploads 4 batches in parallel vs Python's sequential approach
-2. **Native STIX conversion**: Rust converts attributes directly to STIX patterns without external libraries (449,074 indicators/sec)
-3. **Zero-copy parsing**: Efficient JSON handling with serde
+### Real API limit (100 requests per minute), about 18.5k indicators
 
-### Indicator Count Difference Explained
+| Scenario | cudeso | rusty (upstream) | this fork |
+|---|---|---|---|
+| 300 ms per request | 97 s, 99 lost (one 429) | 112 s, none lost | 112 s, none lost |
+| 1.5 s per request | 265 s | 113 s | 113 s |
+| Client set to 200 requests/min, API allows 100 | 84 s, 99 lost (one 429) | 56 s, **8,473 of 18,473 lost** (85 × 429), exit 1 | 90 s, none lost (one 429, retried) |
 
-The slight variance (1507 vs 1496 = 11 indicators, ~0.7%) is due to implementation differences:
-
-| Difference | Python | Rust |
-|------------|--------|------|
-| **STIX converter** | Uses `misp-stix` library (Python) | Native Rust implementation |
-| **Deduplication** | Per-event dedup, then global | Pattern-based global dedup |
-| **Attribute handling** | Library-determined type mapping | Direct attribute type → STIX pattern |
-| **Edge cases** | Library handles composite attributes | Some composite types may be handled differently |
-
-Both implementations produce valid STIX indicators that Sentinel accepts (100% upload success rate). The difference is negligible for production use.
+On a 429, cudeso throws away the rest of the current batch (99 indicators). Upstream
+rusty marks the batch as failed and does not retry it. In practice, the upload API
+limit of 100 requests × 100 indicators per minute (about 10k indicators per minute)
+sets the speed of a full sync for every tool. The difference between tools is
+memory, and whether anything is lost along the way.
 
 ## License
 
