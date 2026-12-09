@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::env;
 use std::path::Path;
-use tracing::{info, warn};
+use tracing::info;
 
 use crate::error::{Error, Result};
 use crate::misp::ACTIONABLE_TYPES;
@@ -465,14 +465,14 @@ impl Config {
         // MISP connection
         env_string("MISP_URL", &mut self.misp.url);
         env_string("MISP_API_KEY", &mut self.misp.api_key);
-        env_parse("MISP_VERIFY_TLS", &mut self.misp.verify_tls);
-        env_parse("MISP_PAGE_LIMIT", &mut self.misp.page_limit);
-        env_opt_parse("MISP_MAX_EVENTS", &mut self.misp.max_events);
-        env_parse("MISP_PAGE_RETRIES", &mut self.misp.page_retries);
+        env_parse("MISP_VERIFY_TLS", &mut self.misp.verify_tls)?;
+        env_parse("MISP_PAGE_LIMIT", &mut self.misp.page_limit)?;
+        env_opt_parse("MISP_MAX_EVENTS", &mut self.misp.max_events)?;
+        env_parse("MISP_PAGE_RETRIES", &mut self.misp.page_retries)?;
 
         // MISP filters
         let f = &mut self.misp.filters;
-        env_parse("MISP_FILTER_PUBLISHED", &mut f.published);
+        env_parse("MISP_FILTER_PUBLISHED", &mut f.published)?;
         env_list("MISP_FILTER_TAGS", &mut f.tags);
         env_list("MISP_FILTER_NOT_TAGS", &mut f.not_tags);
         env_list("MISP_FILTER_ORGS", &mut f.orgs);
@@ -488,22 +488,31 @@ impl Config {
         }
         env_opt_string("MISP_FILTER_EVENT_INFO", &mut f.event_info);
         if let Ok(val) = env::var("MISP_FILTER_THREAT_LEVEL") {
-            let levels: Vec<u8> = val
-                .split(',')
-                .filter_map(|s| s.trim().parse::<u8>().ok())
-                .collect();
+            let bad = || {
+                Error::Config(format!(
+                    "MISP_FILTER_THREAT_LEVEL={:?}: expected levels 1-4, e.g. 1,2",
+                    val
+                ))
+            };
+            let mut levels = Vec::new();
+            for part in val.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+                match part.parse::<u8>() {
+                    Ok(l @ 1..=4) => levels.push(l),
+                    _ => return Err(bad()),
+                }
+            }
             f.threat_level_id = if levels.is_empty() {
                 None
             } else {
                 Some(levels)
             };
         }
-        env_parse("MISP_FILTER_TO_IDS", &mut f.to_ids);
+        env_parse("MISP_FILTER_TO_IDS", &mut f.to_ids)?;
         env_parse(
             "MISP_FILTER_ENFORCE_WARNINGLIST",
             &mut f.enforce_warninglist,
-        );
-        env_parse("MISP_FILTER_INCLUDE_EVENT_TAGS", &mut f.include_event_tags);
+        )?;
+        env_parse("MISP_FILTER_INCLUDE_EVENT_TAGS", &mut f.include_event_tags)?;
         if let Ok(val) = env::var("MISP_FILTER_CUSTOM") {
             f.custom = parse_custom_filters(&val)?;
         }
@@ -518,37 +527,37 @@ impl Config {
 
         // Sync
         let s = &mut self.sync;
-        env_parse("SYNC_DAYS_TO_EXPIRE", &mut s.days_to_expire);
+        env_parse("SYNC_DAYS_TO_EXPIRE", &mut s.days_to_expire)?;
         env_string("SYNC_DAYS_TO_EXPIRE_START", &mut s.days_to_expire_start);
         if let Ok(val) = env::var("SYNC_TYPE_EXPIRATION") {
             s.type_expiration = parse_type_expiration(&val)?;
         }
-        env_parse("SYNC_DEFAULT_CONFIDENCE", &mut s.default_confidence);
+        env_parse("SYNC_DEFAULT_CONFIDENCE", &mut s.default_confidence)?;
         if let Ok(val) = env::var("SYNC_INCLUDE_TYPES") {
             s.include_types = parse_type_list(&val);
         }
         if let Ok(val) = env::var("SYNC_EXCLUDE_TYPES") {
             s.exclude_types = parse_type_list(&val);
         }
-        env_parse("SYNC_DRY_RUN", &mut s.dry_run);
-        env_parse("SYNC_BATCH_SIZE", &mut s.batch_size);
-        env_parse("SYNC_REQUESTS_PER_MINUTE", &mut s.requests_per_minute);
+        env_parse("SYNC_DRY_RUN", &mut s.dry_run)?;
+        env_parse("SYNC_BATCH_SIZE", &mut s.batch_size)?;
+        env_parse("SYNC_REQUESTS_PER_MINUTE", &mut s.requests_per_minute)?;
         env_parse(
             "SYNC_CONCURRENT_PAGE_FETCHES",
             &mut s.concurrent_page_fetches,
-        );
-        env_parse("SYNC_CONCURRENT_UPLOADS", &mut s.concurrent_uploads);
-        env_parse("SYNC_PARALLEL_CONVERSION", &mut s.parallel_conversion);
-        env_parse("SYNC_STREAM_PAGES", &mut s.stream_pages);
-        env_parse("SYNC_REVOKE_DISABLED_TO_IDS", &mut s.revoke_disabled_to_ids);
-        env_parse("SYNC_VERBOSE", &mut s.verbose);
-        env_parse("SYNC_FLATTEN_ATTRIBUTES", &mut s.flatten_attributes);
-        env_parse("SYNC_IGNORE_LOCAL_TAGS", &mut s.ignore_local_tags);
+        )?;
+        env_parse("SYNC_CONCURRENT_UPLOADS", &mut s.concurrent_uploads)?;
+        env_parse("SYNC_PARALLEL_CONVERSION", &mut s.parallel_conversion)?;
+        env_parse("SYNC_STREAM_PAGES", &mut s.stream_pages)?;
+        env_parse("SYNC_REVOKE_DISABLED_TO_IDS", &mut s.revoke_disabled_to_ids)?;
+        env_parse("SYNC_VERBOSE", &mut s.verbose)?;
+        env_parse("SYNC_FLATTEN_ATTRIBUTES", &mut s.flatten_attributes)?;
+        env_parse("SYNC_IGNORE_LOCAL_TAGS", &mut s.ignore_local_tags)?;
         env_parse(
             "SYNC_WRITE_PARSED_INDICATORS",
             &mut s.write_parsed_indicators,
-        );
-        env_parse("SYNC_WRITE_PARSED_EVENT_IDS", &mut s.write_parsed_event_ids);
+        )?;
+        env_parse("SYNC_WRITE_PARSED_EVENT_IDS", &mut s.write_parsed_event_ids)?;
         // The upload API takes at most 100 objects per request and 100 requests
         // per minute, whatever the source of the setting.
         s.batch_size = s.batch_size.min(100);
@@ -641,6 +650,13 @@ impl Config {
             return Err(Error::Config("Sentinel workspace ID is required".into()));
         }
         validate_type_expiration(&self.sync.type_expiration)?;
+        let start = self.sync.days_to_expire_start.trim().to_ascii_lowercase();
+        if start != "valid_from" && start != "current_date" {
+            return Err(Error::Config(format!(
+                "days_to_expire_start must be valid_from or current_date, not {:?}",
+                self.sync.days_to_expire_start
+            )));
+        }
         if self.misp.filters.last.is_some() {
             return Err(Error::Config(
                 "misp.filters.last was removed: use publish_timestamp, which MISP matches against the same field".into(),
@@ -701,30 +717,45 @@ fn env_opt_string(name: &str, target: &mut Option<String>) {
     }
 }
 
-/// Parse a value from an environment variable. An invalid value keeps the
-/// current setting and logs a warning, instead of silently using a default.
-fn env_parse<T: std::str::FromStr>(name: &str, target: &mut T) {
+/// Parse a value from an environment variable, if set. An invalid value is an
+/// error, so a typo stops the run instead of silently using another value.
+fn env_parse<T: std::str::FromStr>(name: &str, target: &mut T) -> Result<()> {
     if let Ok(val) = env::var(name) {
-        match val.trim().parse() {
-            Ok(v) => *target = v,
-            Err(_) => warn!("Ignoring {}={:?}: not a valid value", name, val),
-        }
+        *target = val
+            .trim()
+            .parse()
+            .map_err(|_| invalid_env(name, &val, std::any::type_name::<T>()))?;
     }
+    Ok(())
 }
 
 /// Like `env_parse` for an optional number; an empty value clears it.
-fn env_opt_parse<T: std::str::FromStr>(name: &str, target: &mut Option<T>) {
+fn env_opt_parse<T: std::str::FromStr>(name: &str, target: &mut Option<T>) -> Result<()> {
     if let Ok(val) = env::var(name) {
-        let val = val.trim();
-        if val.is_empty() {
-            *target = None;
+        let trimmed = val.trim();
+        *target = if trimmed.is_empty() {
+            None
         } else {
-            match val.parse() {
-                Ok(v) => *target = Some(v),
-                Err(_) => warn!("Ignoring {}={:?}: not a valid value", name, val),
-            }
-        }
+            Some(
+                trimmed
+                    .parse()
+                    .map_err(|_| invalid_env(name, &val, std::any::type_name::<T>()))?,
+            )
+        };
     }
+    Ok(())
+}
+
+fn invalid_env(name: &str, val: &str, type_name: &str) -> Error {
+    let expected = match type_name {
+        "bool" => "true or false",
+        "u8" | "u16" | "u32" | "u64" | "usize" => "a whole number",
+        _ => "a valid value",
+    };
+    Error::Config(format!(
+        "{}={:?} is not valid: expected {}",
+        name, val, expected
+    ))
 }
 
 /// Set a comma-separated list from an environment variable, if set.
@@ -995,7 +1026,6 @@ mod env_tests {
             ("SYNC_DAYS_TO_EXPIRE", "30"),
             ("SENTINEL_SOURCE_SYSTEM", "MyMISP"),
             ("SYNC_TYPE_EXPIRATION", "url:365"),
-            ("SYNC_BATCH_SIZE", "not-a-number"),
             ("SYNC_REQUESTS_PER_MINUTE", "500"),
             ("MISP_FILTER_PUBLISH_TIMESTAMP", ""),
             ("MISP_FILTER_CUSTOM", "eventid=42"),
@@ -1013,10 +1043,21 @@ mod env_tests {
         assert_eq!(c.sync.days_to_expire, 30);
         assert_eq!(c.sentinel.source_system, "MyMISP");
         assert_eq!(c.sync.type_expiration.get("url"), Some(&365));
-        assert_eq!(c.sync.batch_size, 50, "invalid value keeps the file value");
+        assert_eq!(c.sync.batch_size, 50, "unset variable keeps the file value");
         assert_eq!(c.sync.requests_per_minute, 100, "clamped to the API limit");
         assert_eq!(c.misp.filters.publish_timestamp, None, "empty value clears");
         assert_eq!(c.misp.filters.custom["eventid"], serde_json::json!(42));
+        for (k, v) in [
+            ("SYNC_BATCH_SIZE", "abc"),
+            ("SYNC_DRY_RUN", "yes"),
+            ("MISP_MAX_EVENTS", "-1"),
+            ("MISP_FILTER_THREAT_LEVEL", "1,x"),
+        ] {
+            env::set_var(k, v);
+            let err = c.clone().apply_env().unwrap_err().to_string();
+            env::remove_var(k);
+            assert!(err.contains(k), "{err}");
+        }
         let kv = c.keyvault.unwrap();
         assert_eq!(kv.vault_url, "https://kv-file");
         assert_eq!(kv.misp_api_key_secret.as_deref(), Some("misp-key"));

@@ -193,8 +193,11 @@ Control which events are synced using environment variables.
 | `MISP_FILTER_CUSTOM` | `eventid=42,category=Network activity` or `{"category": ["Network activity", "Payload delivery"]}` | Extra MISP `restSearch` parameters, as `key=value` pairs or a JSON object (use JSON for lists) |
 
 An empty value clears an optional filter: for example `MISP_FILTER_PUBLISH_TIMESTAMP=`
-removes the default 14-day window. An invalid value (such as `SYNC_BATCH_SIZE=abc`)
-is ignored with a warning and the previous setting is kept.
+removes the default 14-day window. An invalid value stops the run with an error
+before anything is fetched: a number that is not a whole number
+(`SYNC_BATCH_SIZE=abc`), a boolean other than `true`/`false` (`SYNC_DRY_RUN=yes`),
+a threat level outside 1-4, a `days_to_expire_start` other than `valid_from` or
+`current_date`, or an unknown attribute or STIX type.
 
 See [docs/FILTERS.md](docs/FILTERS.md) for full configuration options.
 
