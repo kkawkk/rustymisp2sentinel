@@ -119,17 +119,14 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-musl
-            features: --features vendored-openssl
             src: misp2sentinel
             asset: misp2sentinel-cli-linux-x64-static
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            features: ''
             src: misp2sentinel
             asset: misp2sentinel-cli-linux-x64
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            features: ''
             src: misp2sentinel.exe
             asset: misp2sentinel-cli-windows-x64.exe
     runs-on: ${{ matrix.os }}
@@ -145,7 +142,7 @@ jobs:
       - name: Build
         shell: bash
         run: |
-          cargo build --release --locked --target ${{ matrix.target }} -p misp2sentinel-cli ${{ matrix.features }}
+          cargo build --release --locked --target ${{ matrix.target }} -p misp2sentinel-cli
           mkdir -p dist
           cp "target/${{ matrix.target }}/release/${{ matrix.src }}" "dist/${{ matrix.asset }}"
       - uses: actions/upload-artifact@v4

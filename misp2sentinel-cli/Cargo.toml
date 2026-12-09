@@ -10,9 +10,6 @@ description = "CLI tool for MISP to Sentinel threat intelligence synchronization
 name = "misp2sentinel"
 path = "src/main.rs"
 
-[features]
-vendored-openssl = ["openssl-sys/vendored"]
-
 [dependencies]
 misp2sentinel-core = { path = "../misp2sentinel-core" }
 tokio.workspace = true
@@ -21,7 +18,3 @@ tracing-subscriber.workspace = true
 clap.workspace = true
 dotenvy.workspace = true
 anyhow.workspace = true
-
-[dependencies.openssl-sys]
-version = "0.9"
-optional = true

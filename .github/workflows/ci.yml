@@ -80,7 +80,7 @@ jobs:
       - name: Build static binaries (musl)
         run: |
           set -e
-          cargo build --release --target x86_64-unknown-linux-musl -p misp2sentinel-cli --features vendored-openssl
+          cargo build --release --target x86_64-unknown-linux-musl -p misp2sentinel-cli
       - name: Build dynamic binaries (gnu)
         run: |
           set -e
