@@ -351,14 +351,14 @@ impl Syncer {
         })
     }
 
-    /// Upload revoked versions of the indicators of attributes whose to_ids was
-    /// turned off in MISP within `to_ids_lookback`. The indicator ID is derived
+    /// Upload revoked versions of the indicators of attributes whose to_ids is
+    /// off in the events selected by the MISP filters. The indicator ID is derived
     /// from the attribute UUID, so the revoked object replaces the one uploaded
     /// while the attribute was still an IDS indicator.
     async fn revoke_disabled_to_ids(&mut self, st: &mut StreamState) -> Result<()> {
         let attrs = self
             .misp_client
-            .fetch_disabled_to_ids(&self.config.misp, &self.config.sync.to_ids_lookback)
+            .fetch_disabled_to_ids(&self.config.misp)
             .await?;
         let now = Utc::now();
         let revocations: Vec<StixIndicator> = attrs

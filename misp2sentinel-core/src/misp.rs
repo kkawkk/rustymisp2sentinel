@@ -282,25 +282,15 @@ impl MispClient {
         .await
     }
 
-    /// Attributes whose to_ids flag is off and that changed within `lookback`
-    /// (MISP timestamp format, e.g. "1d"). Paged, with the same retries as
-    /// event pages; a page that keeps failing is an error.
-    pub async fn fetch_disabled_to_ids(
-        &self,
-        config: &MispConfig,
-        lookback: &str,
-    ) -> Result<Vec<MispAttribute>> {
+    /// Attributes with to_ids turned off in the events the sync would select:
+    /// the same filters (publish window, published, tags, orgs, custom ...)
+    /// with to_ids = 0. Paged, with the same retries as event pages; a page that
+    /// keeps failing is an error.
+    pub async fn fetch_disabled_to_ids(&self, config: &MispConfig) -> Result<Vec<MispAttribute>> {
         const LIMIT: u32 = 1000;
         let mut all = Vec::new();
         for page in 1.. {
-            let body = serde_json::json!({
-                "returnFormat": "json",
-                "to_ids": 0,
-                "timestamp": lookback,
-                "published": config.filters.published,
-                "limit": LIMIT,
-                "page": page,
-            });
+            let body = self.build_disabled_to_ids_request(&config.filters, page, LIMIT);
             let attrs = with_retries("attributes", page, config.page_retries, || {
                 self.post_attributes_once(&body)
             })
@@ -312,11 +302,26 @@ impl MispClient {
             }
         }
         info!(
-            "Found {} attributes with to_ids turned off (last {})",
-            all.len(),
-            lookback
+            "Found {} attributes with to_ids turned off in the selected events",
+            all.len()
         );
         Ok(all)
+    }
+
+    /// /attributes/restSearch body for `fetch_disabled_to_ids`: the event
+    /// filters of the sync, with to_ids = 0 and without event tags in the reply.
+    fn build_disabled_to_ids_request(
+        &self,
+        filters: &crate::config::MispFilters,
+        page: u32,
+        limit: u32,
+    ) -> serde_json::Value {
+        let mut request = self.build_search_request(filters, page, limit);
+        if let Some(obj) = request.as_object_mut() {
+            obj.remove("includeEventTags");
+            obj.insert("to_ids".to_string(), serde_json::json!(0));
+        }
+        request
     }
 
     /// One attempt at an /attributes/restSearch page.
@@ -953,5 +958,35 @@ impl MispEvent {
             })
             .map(|tag| tag.name.clone())
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::MispConfig;
+
+    #[test]
+    fn revocation_query_uses_sync_filters() {
+        let mut config = MispConfig {
+            url: "https://misp.example".into(),
+            api_key: "k".into(),
+            ..MispConfig::default()
+        };
+        config.filters.publish_timestamp = Some("1h".into());
+        config.filters.tags = vec!["tlp:clear".into()];
+        config.filters.not_orgs = vec!["Test Org".into()];
+        let client = MispClient::new(&config).unwrap();
+
+        let sync = client.build_search_request(&config.filters, 1, 100);
+        let revoke = client.build_disabled_to_ids_request(&config.filters, 1, 1000);
+
+        assert_eq!(sync["to_ids"], serde_json::json!(1));
+        assert_eq!(revoke["to_ids"], serde_json::json!(0));
+        assert!(revoke.get("timestamp").is_none());
+        assert!(revoke.get("includeEventTags").is_none());
+        for key in ["publish_timestamp", "published", "tags", "org"] {
+            assert_eq!(sync[key], revoke[key], "{key} differs");
+        }
     }
 }

@@ -222,17 +222,12 @@ pub struct SyncConfig {
     #[serde(default = "default_true")]
     pub stream_pages: bool,
 
-    /// After the sync, revoke the indicators of attributes whose to_ids flag was
-    /// turned off in MISP within `to_ids_lookback`. Off by default; enable with
+    /// After the sync, revoke the indicators of attributes whose to_ids flag is
+    /// off in the events the sync selects (same MISP filters, such as the
+    /// publish_timestamp window). Off by default; enable with
     /// `revoke_disabled_to_ids = true` or SYNC_REVOKE_DISABLED_TO_IDS=true
     #[serde(default)]
     pub revoke_disabled_to_ids: bool,
-
-    /// How far back to look for attributes whose to_ids was turned off, in MISP
-    /// timestamp format such as "1d" or "12h". Keep it longer than the interval
-    /// between runs (default: "1d")
-    #[serde(default = "default_to_ids_lookback")]
-    pub to_ids_lookback: String,
 
     /// Enable verbose logging
     #[serde(default)]
@@ -270,9 +265,6 @@ pub struct KeyVaultConfig {
 }
 
 // Default value functions
-fn default_to_ids_lookback() -> String {
-    "1d".to_string()
-}
 
 fn default_page_retries() -> u32 {
     3
@@ -395,7 +387,6 @@ impl Default for SyncConfig {
             parallel_conversion: true,
             stream_pages: true,
             revoke_disabled_to_ids: false,
-            to_ids_lookback: default_to_ids_lookback(),
             verbose: false,
             flatten_attributes: true,
             ignore_local_tags: true,
@@ -536,7 +527,6 @@ impl Config {
         env_parse("SYNC_PARALLEL_CONVERSION", &mut s.parallel_conversion);
         env_parse("SYNC_STREAM_PAGES", &mut s.stream_pages);
         env_parse("SYNC_REVOKE_DISABLED_TO_IDS", &mut s.revoke_disabled_to_ids);
-        env_string("SYNC_TO_IDS_LOOKBACK", &mut s.to_ids_lookback);
         env_parse("SYNC_VERBOSE", &mut s.verbose);
         env_parse("SYNC_FLATTEN_ATTRIBUTES", &mut s.flatten_attributes);
         env_parse("SYNC_IGNORE_LOCAL_TAGS", &mut s.ignore_local_tags);

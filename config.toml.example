@@ -126,13 +126,12 @@ parallel_conversion = true
 # total number of events. Set to false to load all events before uploading.
 stream_pages = true
 
-# After the sync, look up attributes whose to_ids flag was turned off in MISP within
-# to_ids_lookback and upload a revoked version of their indicator (same indicator
-# ID, revoked = true, valid_until = now). Needs stream_pages = true. Keep the
-# lookback longer than the interval between runs. Off by default; enable here or
-# with SYNC_REVOKE_DISABLED_TO_IDS=true. (defaults: false, "1d")
+# After the sync, look up attributes with to_ids turned off in the events the sync
+# selects (same [misp.filters], including the publish_timestamp window) and upload
+# a revoked version of their indicator (same indicator ID, revoked = true,
+# valid_until = now). Needs stream_pages = true. Off by default; enable here or
+# with SYNC_REVOKE_DISABLED_TO_IDS=true. (default: false)
 revoke_disabled_to_ids = false
-to_ids_lookback = "1d"
 
 # MISP attribute types to send to Sentinel: "all" (default) or a list of MISP
 # types. Attributes inside objects are filtered the same way. Unknown types stop

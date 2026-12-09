@@ -13,7 +13,7 @@ This fork of [lnfernux/rustymisp2sentinel](https://github.com/lnfernux/rustymisp
 | 429 handling | A rate-limited batch is retried after `Retry-After`, and all upload workers pause together. Upstream counts a 429 batch as failed and drops it. |
 | MISP page recovery | A failed page is retried with backoff (`page_retries`, default 3), and pages that still fail are fetched again at the end of the run. If any page is still missing, the run exits with an error that lists it. |
 | Expiry from `valid_from` | `valid_until` is `valid_from` (MISP `first_seen`, else the attribute timestamp) plus `days_to_expire` or the per-type value from `type_expiration`. Indicators that have already expired are not uploaded. `days_to_expire_start = "current_date"` restores counting from the run date. |
-| `to_ids` revocation (opt-in) | With `SYNC_REVOKE_DISABLED_TO_IDS=true`, attributes whose `to_ids` was turned off within `to_ids_lookback` are uploaded again as `revoked` indicators with the same ID. This uses the upload API only, with no extra permissions. |
+| `to_ids` revocation (opt-in) | With `SYNC_REVOKE_DISABLED_TO_IDS=true`, attributes with `to_ids` turned off in the events the sync selects (same MISP filters and time window) are uploaded again as `revoked` indicators with the same ID. This uses the upload API only, with no extra permissions. |
 | Environment always overrides | Every setting can be set by an environment variable, and the variables override a config file (including one given with `--config`). Upstream ignored 15 of them when a file was loaded. `MISP_FILTER_CUSTOM` is new. |
 | Attribute type selection | Send `all` supported MISP attribute types or only a chosen list (`include_types`, `exclude_types`), as a string or array in the config file or as environment variables. Type names are checked at startup. |
 | API version | The example config uses the STIX Objects API version `2024-02-01-preview`. |
@@ -230,8 +230,7 @@ against the event's `publish_timestamp`) for the window, not `MISP_FILTER_TIMEST
 | `SYNC_DAYS_TO_EXPIRE` | `50` | Indicator lifetime in days, unless `type_expiration` sets one for the type |
 | `SYNC_DAYS_TO_EXPIRE_START` | `valid_from` | Count the lifetime from `valid_from`, or from the run date with `current_date` |
 | `SYNC_REQUESTS_PER_MINUTE` | `100` | Client-side upload rate; 429 responses are retried either way |
-| `SYNC_REVOKE_DISABLED_TO_IDS` | `false` | Set to `true` to revoke indicators whose `to_ids` was turned off |
-| `SYNC_TO_IDS_LOOKBACK` | `1d` | How far back to look for `to_ids` changes; keep it longer than the run interval |
+| `SYNC_REVOKE_DISABLED_TO_IDS` | `false` | Set to `true` to revoke indicators whose `to_ids` was turned off, in the events selected by the MISP filters |
 
 ## Performance & Benchmarks
 
