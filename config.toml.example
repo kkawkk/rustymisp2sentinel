@@ -71,8 +71,12 @@ api_version = "2024-02-01-preview"
 [sync]
 # Days until indicators expire (default: 50, matches Python)
 days_to_expire = 50
-# Start counting expiration from "current_date" or "valid_from" (default: "current_date")
-days_to_expire_start = "current_date"
+# When expiry starts counting (default: "valid_from"):
+#   "valid_from"   - from the attribute's first_seen, else its MISP timestamp.
+#                    Indicators expire days_to_expire (or the type_expiration
+#                    value) after that, and already-expired ones are not uploaded.
+#   "current_date" - from each run, so every run extends the indicator again.
+days_to_expire_start = "valid_from"
 # Default confidence level 0-100 (default: 50)
 default_confidence = 50
 # Batch size for uploads - max 100 (API limit)

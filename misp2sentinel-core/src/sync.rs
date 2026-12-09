@@ -28,6 +28,8 @@ use crate::stix::{
 
 /// Main synchronization orchestrator
 pub struct Syncer {
+    /// Indicators skipped because their validity already ended
+    expired_skipped: AtomicUsize,
     config: Config,
     misp_client: MispClient,
     sentinel_client: Option<SentinelClient>,
@@ -51,6 +53,7 @@ impl Syncer {
         };
 
         Ok(Self {
+            expired_skipped: AtomicUsize::new(0),
             config,
             misp_client,
             sentinel_client,
@@ -285,6 +288,14 @@ impl Syncer {
         st.upload_pb.finish_and_clear();
         st.batch_pb.finish_and_clear();
 
+        let expired = self.expired_skipped.load(Ordering::Relaxed);
+        if expired > 0 {
+            info!(
+                "Skipped {} indicators whose validity already ended",
+                expired
+            );
+        }
+
         let total_duration = total_start.elapsed();
         if dry_run {
             self.progress.print_dry_run_summary(
@@ -475,6 +486,9 @@ impl Syncer {
                 &event_labels,
             )?;
 
+            if self.is_expired(&indicator) {
+                continue;
+            }
             if self.validate_indicator(&indicator).is_ok() {
                 indicators.push(indicator);
             }
@@ -532,6 +546,9 @@ impl Syncer {
                 &event_labels,
             )?;
 
+            if self.is_expired(&indicator) {
+                continue;
+            }
             // Validate the indicator
             if let Err(e) = self.validate_indicator(&indicator) {
                 warn!("Skipping invalid indicator: {}", e);
@@ -713,18 +730,13 @@ impl Syncer {
         event_labels: &[String],
     ) -> Result<StixIndicator> {
         let now = Utc::now();
-
-        // Determine valid_from from attribute or event timestamp
-        let valid_from = attr
-            .first_seen
-            .as_ref()
-            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-            .map(|dt| dt.with_timezone(&Utc))
-            .unwrap_or(now);
-
-        // Determine valid_until based on type-specific expiration
-        let days_to_expire = self.get_expiration_days(attr);
-        let valid_until = now + Duration::days(days_to_expire as i64);
+        let valid_from = indicator_valid_from(event, attr, now);
+        let valid_until = expiry(
+            valid_from,
+            now,
+            self.get_expiration_days(attr),
+            &self.config.sync.days_to_expire_start,
+        );
 
         // Build indicator with deterministic ID based on MISP attribute UUID
         // This ensures the same attribute always produces the same STIX indicator ID,
@@ -816,6 +828,21 @@ impl Syncer {
             .any(|t| t == attr_type)
     }
 
+    /// True if the indicator's validity already ended (counted, logged at debug).
+    fn is_expired(&self, indicator: &StixIndicator) -> bool {
+        match indicator.valid_until {
+            Some(until) if until <= Utc::now() => {
+                self.expired_skipped.fetch_add(1, Ordering::Relaxed);
+                debug!(
+                    "Skipping expired indicator {} (valid_until {})",
+                    indicator.pattern, until
+                );
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Validate an indicator before upload
     fn validate_indicator(&self, indicator: &StixIndicator) -> Result<()> {
         // Check required fields
@@ -898,4 +925,66 @@ fn pattern_hash(pattern: &str) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     pattern.hash(&mut h);
     h.finish()
+}
+
+/// When the IoC became valid: the attribute's first_seen, else its MISP
+/// timestamp (last change), else the event timestamp, else `now`.
+fn indicator_valid_from(
+    event: &MispEvent,
+    attr: &MispAttribute,
+    now: chrono::DateTime<Utc>,
+) -> chrono::DateTime<Utc> {
+    let from_epoch = |s: &str| {
+        s.trim()
+            .parse::<i64>()
+            .ok()
+            .and_then(|secs| chrono::DateTime::<Utc>::from_timestamp(secs, 0))
+    };
+    attr.first_seen
+        .as_deref()
+        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+        .map(|dt| dt.with_timezone(&Utc))
+        .or_else(|| from_epoch(&attr.timestamp))
+        .or_else(|| from_epoch(&event.timestamp))
+        .unwrap_or(now)
+}
+
+/// End of validity: `days` after valid_from ("valid_from", the default) or
+/// after now ("current_date").
+fn expiry(
+    valid_from: chrono::DateTime<Utc>,
+    now: chrono::DateTime<Utc>,
+    days: u32,
+    start: &str,
+) -> chrono::DateTime<Utc> {
+    let base = if start.trim().eq_ignore_ascii_case("current_date") {
+        now
+    } else {
+        valid_from
+    };
+    base + Duration::days(days as i64)
+}
+
+#[cfg(test)]
+mod expiry_tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    #[test]
+    fn expiry_counts_from_valid_from_by_default() {
+        let from = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
+        let now = Utc.with_ymd_and_hms(2026, 3, 1, 0, 0, 0).unwrap();
+        assert_eq!(
+            expiry(from, now, 50, "valid_from"),
+            from + Duration::days(50)
+        );
+        assert_eq!(
+            expiry(from, now, 50, "current_date"),
+            now + Duration::days(50)
+        );
+        assert_eq!(
+            expiry(from, now, 50, "anything-else"),
+            from + Duration::days(50)
+        );
+    }
 }

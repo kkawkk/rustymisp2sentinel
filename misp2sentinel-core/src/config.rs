@@ -166,7 +166,9 @@ pub struct SyncConfig {
     #[serde(default = "default_days_to_expire")]
     pub days_to_expire: u32,
 
-    /// Start counting expiration from "current_date" or "valid_from" (default: "current_date")
+    /// Start counting expiration from "valid_from" (the attribute's first_seen,
+    /// else its MISP timestamp) or "current_date" (every run extends the
+    /// indicator again). Default: "valid_from"
     #[serde(default = "default_days_to_expire_start")]
     pub days_to_expire_start: String,
 
@@ -274,8 +276,8 @@ fn default_days_to_expire() -> u32 {
     50
 } // Match Python default
 fn default_days_to_expire_start() -> String {
-    "current_date".to_string()
-} // Match Python default
+    "valid_from".to_string()
+} // Expiry counts from when the IoC became valid, not from each run
 fn default_confidence() -> u8 {
     50
 }
