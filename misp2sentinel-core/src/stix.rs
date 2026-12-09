@@ -3,7 +3,47 @@
 //! This module defines the STIX objects supported by the Microsoft Sentinel
 //! Upload Indicators API.
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
+
+/// STIX timestamps: RFC 3339 in UTC with exactly millisecond precision
+/// ("2026-01-01T00:00:00.000Z"). STIX 2.1 requires at least millisecond
+/// precision for created/modified; using it everywhere keeps the output
+/// uniform. Parsing accepts any RFC 3339 timestamp.
+pub mod ts {
+    use jiff::Timestamp;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn format(t: &Timestamp) -> String {
+        format!("{:.3}", t)
+    }
+
+    pub fn serialize<S: Serializer>(t: &Timestamp, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&format(t))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Timestamp, D::Error> {
+        let s = String::deserialize(d)?;
+        s.parse().map_err(serde::de::Error::custom)
+    }
+
+    pub mod option {
+        use jiff::Timestamp;
+        use serde::{Deserialize, Deserializer, Serializer};
+
+        pub fn serialize<S: Serializer>(t: &Option<Timestamp>, s: S) -> Result<S::Ok, S::Error> {
+            match t {
+                Some(t) => s.serialize_str(&super::format(t)),
+                None => s.serialize_none(),
+            }
+        }
+
+        pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Timestamp>, D::Error> {
+            Option::<String>::deserialize(d)?
+                .map(|s| s.parse().map_err(serde::de::Error::custom))
+                .transpose()
+        }
+    }
+}
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -23,10 +63,12 @@ pub struct StixIndicator {
     pub id: String,
 
     /// When the indicator was created
-    pub created: DateTime<Utc>,
+    #[serde(with = "ts")]
+    pub created: Timestamp,
 
     /// When the indicator was last modified
-    pub modified: DateTime<Utc>,
+    #[serde(with = "ts")]
+    pub modified: Timestamp,
 
     /// Human-readable name
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -47,11 +89,13 @@ pub struct StixIndicator {
     pub pattern_version: Option<String>,
 
     /// When this indicator becomes valid
-    pub valid_from: DateTime<Utc>,
+    #[serde(with = "ts")]
+    pub valid_from: Timestamp,
 
     /// When this indicator expires
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub valid_until: Option<DateTime<Utc>>,
+    #[serde(with = "ts::option")]
+    pub valid_until: Option<Timestamp>,
 
     /// Indicator categories
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -143,9 +187,11 @@ pub struct StixAttackPattern {
 
     pub id: String,
 
-    pub created: DateTime<Utc>,
+    #[serde(with = "ts")]
+    pub created: Timestamp,
 
-    pub modified: DateTime<Utc>,
+    #[serde(with = "ts")]
+    pub modified: Timestamp,
 
     pub name: String,
 
@@ -170,7 +216,7 @@ pub struct StixAttackPattern {
 
 impl StixAttackPattern {
     pub fn new(name: String) -> Self {
-        let now = Utc::now();
+        let now = Timestamp::now();
         Self {
             object_type: "attack-pattern".to_string(),
             spec_version: "2.1".to_string(),
@@ -188,7 +234,7 @@ impl StixAttackPattern {
     }
 
     pub fn new_with_deterministic_id(source_uuid: &str, name: String) -> Self {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let namespace = Uuid::NAMESPACE_URL;
         let deterministic_uuid = Uuid::new_v5(&namespace, source_uuid.as_bytes());
         Self {
@@ -236,9 +282,11 @@ pub struct StixThreatActor {
 
     pub id: String,
 
-    pub created: DateTime<Utc>,
+    #[serde(with = "ts")]
+    pub created: Timestamp,
 
-    pub modified: DateTime<Utc>,
+    #[serde(with = "ts")]
+    pub modified: Timestamp,
 
     pub name: String,
 
@@ -252,10 +300,12 @@ pub struct StixThreatActor {
     pub threat_actor_types: Vec<String>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub first_seen: Option<DateTime<Utc>>,
+    #[serde(with = "ts::option")]
+    pub first_seen: Option<Timestamp>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub last_seen: Option<DateTime<Utc>>,
+    #[serde(with = "ts::option")]
+    pub last_seen: Option<Timestamp>,
 
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub roles: Vec<String>,
@@ -284,7 +334,7 @@ pub struct StixThreatActor {
 
 impl StixThreatActor {
     pub fn new(name: String) -> Self {
-        let now = Utc::now();
+        let now = Timestamp::now();
         Self {
             object_type: "threat-actor".to_string(),
             spec_version: "2.1".to_string(),
@@ -309,7 +359,7 @@ impl StixThreatActor {
     }
 
     pub fn new_with_deterministic_id(source_uuid: &str, name: String) -> Self {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let namespace = Uuid::NAMESPACE_URL;
         let deterministic_uuid = Uuid::new_v5(&namespace, source_uuid.as_bytes());
         Self {
@@ -364,9 +414,11 @@ pub struct StixIdentity {
 
     pub id: String,
 
-    pub created: DateTime<Utc>,
+    #[serde(with = "ts")]
+    pub created: Timestamp,
 
-    pub modified: DateTime<Utc>,
+    #[serde(with = "ts")]
+    pub modified: Timestamp,
 
     pub name: String,
 
@@ -394,7 +446,7 @@ pub struct StixIdentity {
 
 impl StixIdentity {
     pub fn new(name: String) -> Self {
-        let now = Utc::now();
+        let now = Timestamp::now();
         Self {
             object_type: "identity".to_string(),
             spec_version: "2.1".to_string(),
@@ -413,7 +465,7 @@ impl StixIdentity {
     }
 
     pub fn new_with_deterministic_id(source_uuid: &str, name: String) -> Self {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let namespace = Uuid::NAMESPACE_URL;
         let deterministic_uuid = Uuid::new_v5(&namespace, source_uuid.as_bytes());
         Self {
@@ -467,9 +519,11 @@ pub struct StixRelationship {
 
     pub id: String,
 
-    pub created: DateTime<Utc>,
+    #[serde(with = "ts")]
+    pub created: Timestamp,
 
-    pub modified: DateTime<Utc>,
+    #[serde(with = "ts")]
+    pub modified: Timestamp,
 
     pub relationship_type: String,
 
@@ -489,7 +543,7 @@ pub struct StixRelationship {
 
 impl StixRelationship {
     pub fn new(relationship_type: String, source_ref: String, target_ref: String) -> Self {
-        let now = Utc::now();
+        let now = Timestamp::now();
         Self {
             object_type: "relationship".to_string(),
             spec_version: "2.1".to_string(),
@@ -511,7 +565,7 @@ impl StixRelationship {
         source_ref: String,
         target_ref: String,
     ) -> Self {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let namespace = Uuid::NAMESPACE_URL;
         let deterministic_uuid = Uuid::new_v5(&namespace, source_uuid.as_bytes());
         Self {
@@ -582,8 +636,8 @@ fn default_spec_version() -> String {
 
 impl StixIndicator {
     /// Create a new STIX indicator with required fields
-    pub fn new(pattern: String, pattern_type: String, valid_from: DateTime<Utc>) -> Self {
-        let now = Utc::now();
+    pub fn new(pattern: String, pattern_type: String, valid_from: Timestamp) -> Self {
+        let now = Timestamp::now();
         Self {
             object_type: "indicator".to_string(),
             spec_version: "2.1".to_string(),
@@ -617,9 +671,9 @@ impl StixIndicator {
         source_uuid: &str,
         pattern: String,
         pattern_type: String,
-        valid_from: DateTime<Utc>,
+        valid_from: Timestamp,
     ) -> Self {
-        let now = Utc::now();
+        let now = Timestamp::now();
 
         // Create a deterministic UUID v5 based on the source UUID
         // Using the URL namespace as a stable base
@@ -665,7 +719,7 @@ impl StixIndicator {
     }
 
     /// Set the valid_until timestamp
-    pub fn with_valid_until(mut self, valid_until: DateTime<Utc>) -> Self {
+    pub fn with_valid_until(mut self, valid_until: Timestamp) -> Self {
         self.valid_until = Some(valid_until);
         self
     }
@@ -810,5 +864,31 @@ mod tests {
         assert_eq!(tlp::from_tag("tlp:white"), Some(tlp::WHITE));
         assert_eq!(tlp::from_tag("TLP:AMBER"), Some(tlp::AMBER));
         assert_eq!(tlp::from_tag("tlp:clear"), Some(tlp::WHITE));
+    }
+}
+
+#[cfg(test)]
+mod timestamp_format_tests {
+    use super::*;
+
+    /// Sentinel and STIX expect RFC 3339 UTC timestamps ending in Z.
+    #[test]
+    fn indicator_timestamps_serialize_as_rfc3339_utc() {
+        let from = "2026-01-01T00:00:00Z".parse().unwrap();
+        let until = "2026-02-20T12:30:05.250Z".parse().unwrap();
+        let ind = StixIndicator::new("[url:value = 'x']".into(), "stix".into(), from)
+            .with_valid_until(until);
+        let json = serde_json::to_value(&ind).unwrap();
+        assert_eq!(json["valid_from"], "2026-01-01T00:00:00.000Z");
+        assert_eq!(json["valid_until"], "2026-02-20T12:30:05.250Z");
+        for field in ["created", "modified"] {
+            let v = json[field].as_str().unwrap();
+            // YYYY-MM-DDTHH:MM:SS.mmmZ
+            assert_eq!(v.len(), 24, "{field}: {v}");
+            assert_eq!(&v[19..20], ".", "{field}: {v}");
+            assert!(v.ends_with('Z'), "{field}: {v}");
+        }
+        let back: StixIndicator = serde_json::from_value(json).unwrap();
+        assert_eq!(back.valid_until, Some(until));
     }
 }

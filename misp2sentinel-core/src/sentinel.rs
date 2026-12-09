@@ -1015,7 +1015,7 @@ mod batch_tests {
         StixIndicator::new(
             format!("[ipv4-addr:value = '10.0.0.{}']", n),
             "stix".to_string(),
-            chrono::Utc::now(),
+            jiff::Timestamp::now(),
         )
     }
 
