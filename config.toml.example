@@ -20,6 +20,9 @@ page_limit = 100
 # exits with an error after uploading everything else.
 page_retries = 3
 
+# Every setting below can also be set by an environment variable (see README),
+# and environment variables override this file.
+
 [misp.filters]
 # Only fetch published events (default: true)
 published = true
@@ -52,6 +55,11 @@ include_event_tags = true
 # event_info = "ransomware"
 # Threat level filter (1=High, 2=Medium, 3=Low, 4=Undefined)
 # threat_level_id = [1, 2]
+
+# Extra MISP restSearch parameters, passed as they are.
+# Env: MISP_FILTER_CUSTOM='{"category": ["Network activity"]}' or MISP_FILTER_CUSTOM=eventid=42
+# [misp.filters.custom]
+# category = ["Network activity", "Payload delivery"]
 
 [sentinel]
 # Azure AD tenant ID

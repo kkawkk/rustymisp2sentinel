@@ -14,6 +14,7 @@ This fork of [lnfernux/rustymisp2sentinel](https://github.com/lnfernux/rustymisp
 | MISP page recovery | A failed page is retried with backoff (`page_retries`, default 3), and pages that still fail are fetched again at the end of the run. If any page is still missing, the run exits with an error that lists it. |
 | Expiry from `valid_from` | `valid_until` is `valid_from` (MISP `first_seen`, else the attribute timestamp) plus `days_to_expire` or the per-type value from `type_expiration`. Indicators that have already expired are not uploaded. `days_to_expire_start = "current_date"` restores counting from the run date. |
 | `to_ids` revocation (opt-in) | With `SYNC_REVOKE_DISABLED_TO_IDS=true`, attributes whose `to_ids` was turned off within `to_ids_lookback` are uploaded again as `revoked` indicators with the same ID. This uses the upload API only, with no extra permissions. |
+| Environment always overrides | Every setting can be set by an environment variable, and the variables override a config file (including one given with `--config`). Upstream ignored 15 of them when a file was loaded. `MISP_FILTER_CUSTOM` is new. |
 | Attribute type selection | Send `all` supported MISP attribute types or only a chosen list (`include_types`, `exclude_types`), as a string or array in the config file or as environment variables. Type names are checked at startup. |
 | API version | The example config uses the STIX Objects API version `2024-02-01-preview`. |
 | Container image and CI | Distroless non-root image built with `cargo-auditable`, published to GHCR on tags with SBOM and provenance. Release binaries, Trivy scanning, and Dependabot for Cargo, Actions and Docker. |
@@ -130,6 +131,8 @@ docker run --rm \
 
 The image is distroless, runs as a non-root user and has no shell. Configure it with
 the environment variables below, or mount a `config.toml` and set `CONFIG_PATH`.
+Environment variables always override the file, so a shared base config can be
+mounted and adjusted per deployment.
 The process runs one sync and exits, which suits a scheduled job (for example a
 Kubernetes CronJob or an Azure Container Apps job). Do not let runs overlap: they
 share the Sentinel API rate limit of the workspace.
@@ -186,6 +189,11 @@ Control which events are synced using environment variables.
 | `MISP_FILTER_TO_IDS` | `true` | Only IDS-flagged attributes (default: true) |
 | `MISP_FILTER_THREAT_LEVEL` | `1,2` | Filter by threat level (1=High, 2=Medium, 3=Low) |
 | `MISP_FILTER_EVENT_INFO` | `phishing` | Search in event description |
+| `MISP_FILTER_CUSTOM` | `eventid=42,category=Network activity` or `{"category": ["Network activity", "Payload delivery"]}` | Extra MISP `restSearch` parameters, as `key=value` pairs or a JSON object (use JSON for lists) |
+
+An empty value clears an optional filter: for example `MISP_FILTER_PUBLISH_TIMESTAMP=`
+removes the default 14-day window. An invalid value (such as `SYNC_BATCH_SIZE=abc`)
+is ignored with a warning and the previous setting is kept.
 
 See [docs/FILTERS.md](docs/FILTERS.md) for full configuration options.
 

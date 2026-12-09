@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::env;
 use std::path::Path;
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::error::{Error, Result};
 use crate::misp::ACTIONABLE_TYPES;
@@ -65,7 +65,7 @@ pub struct MispConfig {
 
 /// MISP event filters
 /// These align with the MISP restSearch API parameters
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MispFilters {
     /// Only published events (default: true)
     #[serde(default = "default_true")]
@@ -341,6 +341,30 @@ impl Default for MispConfig {
     }
 }
 
+/// Same values as an empty `[misp.filters]` section in the config file
+impl Default for MispFilters {
+    fn default() -> Self {
+        MispFilters {
+            published: true,
+            tags: Vec::new(),
+            not_tags: Vec::new(),
+            orgs: Vec::new(),
+            not_orgs: Vec::new(),
+            publish_timestamp: default_publish_timestamp(),
+            timestamp: None,
+            from: None,
+            to: None,
+            last: None,
+            event_info: None,
+            threat_level_id: None,
+            to_ids: true,
+            enforce_warninglist: false,
+            include_event_tags: true,
+            custom: HashMap::new(),
+        }
+    }
+}
+
 impl Default for SentinelConfig {
     fn default() -> Self {
         SentinelConfig {
@@ -382,172 +406,15 @@ impl Default for SyncConfig {
 }
 
 impl Config {
-    /// Load configuration from environment variables
+    /// Load configuration from environment variables only, on top of the
+    /// built-in defaults (the same defaults as an empty config file).
     pub fn from_env() -> Result<Self> {
-        Ok(Config {
-            misp: MispConfig {
-                url: env::var("MISP_URL").map_err(|_| Error::Config("MISP_URL not set".into()))?,
-                api_key: env::var("MISP_API_KEY").unwrap_or_default(), // Can be loaded from Key Vault
-                verify_tls: env::var("MISP_VERIFY_TLS")
-                    .map(|v| v.parse().unwrap_or(true))
-                    .unwrap_or(true),
-                filters: MispFilters {
-                    published: env::var("MISP_FILTER_PUBLISHED")
-                        .map(|v| v.parse().unwrap_or(true))
-                        .unwrap_or(true),
-                    tags: env::var("MISP_FILTER_TAGS")
-                        .map(|v| {
-                            v.split(',')
-                                .map(|s| s.trim().to_string())
-                                .filter(|s| !s.is_empty())
-                                .collect()
-                        })
-                        .unwrap_or_default(),
-                    not_tags: env::var("MISP_FILTER_NOT_TAGS")
-                        .map(|v| {
-                            v.split(',')
-                                .map(|s| s.trim().to_string())
-                                .filter(|s| !s.is_empty())
-                                .collect()
-                        })
-                        .unwrap_or_default(),
-                    orgs: env::var("MISP_FILTER_ORGS")
-                        .map(|v| {
-                            v.split(',')
-                                .map(|s| s.trim().to_string())
-                                .filter(|s| !s.is_empty())
-                                .collect()
-                        })
-                        .unwrap_or_default(),
-                    not_orgs: env::var("MISP_FILTER_NOT_ORGS")
-                        .map(|v| {
-                            v.split(',')
-                                .map(|s| s.trim().to_string())
-                                .filter(|s| !s.is_empty())
-                                .collect()
-                        })
-                        .unwrap_or_default(),
-                    publish_timestamp: env::var("MISP_FILTER_PUBLISH_TIMESTAMP")
-                        .ok()
-                        .or(default_publish_timestamp()),
-                    timestamp: env::var("MISP_FILTER_TIMESTAMP").ok(),
-                    from: env::var("MISP_FILTER_FROM").ok(),
-                    to: env::var("MISP_FILTER_TO").ok(),
-                    last: env::var("MISP_FILTER_LAST").ok(),
-                    event_info: env::var("MISP_FILTER_EVENT_INFO").ok(),
-                    threat_level_id: env::var("MISP_FILTER_THREAT_LEVEL")
-                        .map(|v| {
-                            v.split(',')
-                                .filter_map(|s| s.trim().parse::<u8>().ok())
-                                .collect::<Vec<u8>>()
-                        })
-                        .ok(),
-                    to_ids: env::var("MISP_FILTER_TO_IDS")
-                        .map(|v| v.parse().unwrap_or(true))
-                        .unwrap_or(true),
-                    enforce_warninglist: env::var("MISP_FILTER_ENFORCE_WARNINGLIST")
-                        .map(|v| v.parse().unwrap_or(false))
-                        .unwrap_or(false),
-                    include_event_tags: env::var("MISP_FILTER_INCLUDE_EVENT_TAGS")
-                        .map(|v| v.parse().unwrap_or(true))
-                        .unwrap_or(true),
-                    custom: HashMap::new(),
-                },
-                page_limit: env::var("MISP_PAGE_LIMIT")
-                    .map(|v| v.parse().unwrap_or(100))
-                    .unwrap_or(100),
-                max_events: env::var("MISP_MAX_EVENTS")
-                    .map(|v| v.parse().ok())
-                    .ok()
-                    .flatten(),
-                page_retries: env::var("MISP_PAGE_RETRIES")
-                    .map(|v| v.parse().unwrap_or(default_page_retries()))
-                    .unwrap_or_else(|_| default_page_retries()),
-            },
-            sentinel: SentinelConfig {
-                tenant_id: env::var("AZURE_TENANT_ID")
-                    .map_err(|_| Error::Config("AZURE_TENANT_ID not set".into()))?,
-                client_id: env::var("AZURE_CLIENT_ID")
-                    .map_err(|_| Error::Config("AZURE_CLIENT_ID not set".into()))?,
-                client_secret: env::var("AZURE_CLIENT_SECRET").unwrap_or_default(), // Can be loaded from Key Vault
-                workspace_id: env::var("SENTINEL_WORKSPACE_ID")
-                    .map_err(|_| Error::Config("SENTINEL_WORKSPACE_ID not set".into()))?,
-                source_system: env::var("SENTINEL_SOURCE_SYSTEM")
-                    .unwrap_or_else(|_| "MISP".to_string()),
-                api_version: env::var("SENTINEL_API_VERSION")
-                    .unwrap_or_else(|_| default_api_version()),
-            },
-            sync: SyncConfig {
-                days_to_expire: env::var("SYNC_DAYS_TO_EXPIRE")
-                    .map(|v| v.parse().unwrap_or(default_days_to_expire()))
-                    .unwrap_or_else(|_| default_days_to_expire()),
-                days_to_expire_start: env::var("SYNC_DAYS_TO_EXPIRE_START")
-                    .unwrap_or_else(|_| default_days_to_expire_start()),
-                type_expiration: env::var("SYNC_TYPE_EXPIRATION")
-                    .map(|v| parse_type_expiration(&v))
-                    .unwrap_or_default(),
-                default_confidence: env::var("SYNC_DEFAULT_CONFIDENCE")
-                    .map(|v| v.parse().unwrap_or(50))
-                    .unwrap_or(50),
-                include_types: env::var("SYNC_INCLUDE_TYPES")
-                    .map(|v| parse_type_list(&v))
-                    .unwrap_or_default(),
-                exclude_types: env::var("SYNC_EXCLUDE_TYPES")
-                    .map(|v| parse_type_list(&v))
-                    .unwrap_or_default(),
-                dry_run: env::var("SYNC_DRY_RUN")
-                    .map(|v| v.parse().unwrap_or(false))
-                    .unwrap_or(false),
-                batch_size: env::var("SYNC_BATCH_SIZE")
-                    .map(|v| v.parse().unwrap_or(100).min(100))
-                    .unwrap_or(100),
-                requests_per_minute: env::var("SYNC_REQUESTS_PER_MINUTE")
-                    .map(|v| v.parse().unwrap_or(100).min(100))
-                    .unwrap_or(100),
-                concurrent_page_fetches: env::var("SYNC_CONCURRENT_PAGE_FETCHES")
-                    .map(|v| v.parse().unwrap_or(4))
-                    .unwrap_or(4),
-                concurrent_uploads: env::var("SYNC_CONCURRENT_UPLOADS")
-                    .map(|v| v.parse().unwrap_or(4))
-                    .unwrap_or(4),
-                parallel_conversion: env::var("SYNC_PARALLEL_CONVERSION")
-                    .map(|v| v.parse().unwrap_or(true))
-                    .unwrap_or(true),
-                stream_pages: env::var("SYNC_STREAM_PAGES")
-                    .map(|v| v.parse().unwrap_or(true))
-                    .unwrap_or(true),
-                revoke_disabled_to_ids: env::var("SYNC_REVOKE_DISABLED_TO_IDS")
-                    .map(|v| v.parse().unwrap_or(false))
-                    .unwrap_or(false),
-                to_ids_lookback: env::var("SYNC_TO_IDS_LOOKBACK")
-                    .unwrap_or_else(|_| default_to_ids_lookback()),
-                verbose: env::var("SYNC_VERBOSE")
-                    .map(|v| v.parse().unwrap_or(false))
-                    .unwrap_or(false),
-                flatten_attributes: env::var("SYNC_FLATTEN_ATTRIBUTES")
-                    .map(|v| v.parse().unwrap_or(false))
-                    .unwrap_or(false),
-                ignore_local_tags: env::var("SYNC_IGNORE_LOCAL_TAGS")
-                    .map(|v| v.parse().unwrap_or(true))
-                    .unwrap_or(true),
-                write_parsed_indicators: env::var("SYNC_WRITE_PARSED_INDICATORS")
-                    .map(|v| v.parse().unwrap_or(false))
-                    .unwrap_or(false),
-                write_parsed_event_ids: env::var("SYNC_WRITE_PARSED_EVENT_IDS")
-                    .map(|v| v.parse().unwrap_or(false))
-                    .unwrap_or(false),
-            },
-            keyvault: env::var("AZURE_KEYVAULT_URL")
-                .ok()
-                .map(|vault_url| KeyVaultConfig {
-                    vault_url,
-                    misp_api_key_secret: env::var("KEYVAULT_MISP_API_KEY_SECRET").ok(),
-                    sentinel_client_secret: env::var("KEYVAULT_SENTINEL_CLIENT_SECRET").ok(),
-                }),
-        })
+        let mut config = Config::default();
+        config.apply_env()?;
+        Ok(config)
     }
 
-    /// Load configuration from a TOML file
+    /// Load configuration from a TOML file, without environment overrides
     pub fn from_file<P: AsRef<Path>>(path: P) -> Result<Self> {
         let content = std::fs::read_to_string(path)
             .map_err(|e| Error::Config(format!("Failed to read config file: {}", e)))?;
@@ -555,154 +422,156 @@ impl Config {
             .map_err(|e| Error::Config(format!("Failed to parse config file: {}", e)))
     }
 
-    /// Load configuration with environment variable overrides
+    /// Load configuration: the file at CONFIG_PATH (default `config.toml`) if it
+    /// exists, else the built-in defaults; then every environment variable that
+    /// is set overrides it.
     pub fn load() -> Result<Self> {
-        // Try loading from file first, then override with env vars
-        let config_path = env::var("CONFIG_PATH").unwrap_or_else(|_| "config.toml".to_string());
+        Self::load_from(None)
+    }
+
+    /// Like `load`, with an explicit config file path. An explicit path that does
+    /// not exist is an error; the default path is optional.
+    pub fn load_from(path: Option<&str>) -> Result<Self> {
+        let (config_path, explicit) = match path {
+            Some(p) => (p.to_string(), true),
+            None => match env::var("CONFIG_PATH") {
+                Ok(p) => (p, true),
+                Err(_) => ("config.toml".to_string(), false),
+            },
+        };
 
         let mut config = if Path::new(&config_path).exists() {
             info!("Loading configuration from {}", config_path);
             Self::from_file(&config_path)?
+        } else if explicit {
+            return Err(Error::Config(format!(
+                "Config file {} does not exist",
+                config_path
+            )));
         } else {
-            // Try env vars, but fall back to defaults if not set
             info!("Loading configuration from environment variables");
-            Self::from_env().unwrap_or_else(|_| Self::default())
+            Config::default()
         };
 
-        // Override core settings with environment variables if set
-        if let Ok(val) = env::var("MISP_URL") {
-            config.misp.url = val;
-        }
-        if let Ok(val) = env::var("MISP_API_KEY") {
-            config.misp.api_key = val;
-        }
-        if let Ok(val) = env::var("MISP_VERIFY_TLS") {
-            config.misp.verify_tls = val.parse().unwrap_or(true);
-        }
-        if let Ok(val) = env::var("MISP_PAGE_LIMIT") {
-            config.misp.page_limit = val.parse().unwrap_or(100);
-        }
+        config.apply_env()?;
+        Ok(config)
+    }
 
-        // Override MISP filters with environment variables
-        if let Ok(val) = env::var("MISP_FILTER_PUBLISHED") {
-            config.misp.filters.published = val.parse().unwrap_or(true);
-        }
-        if let Ok(val) = env::var("MISP_FILTER_TAGS") {
-            config.misp.filters.tags = val
-                .split(',')
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect();
-        }
-        if let Ok(val) = env::var("MISP_FILTER_NOT_TAGS") {
-            config.misp.filters.not_tags = val
-                .split(',')
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect();
-        }
-        if let Ok(val) = env::var("MISP_FILTER_ORGS") {
-            config.misp.filters.orgs = val
-                .split(',')
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect();
-        }
-        if let Ok(val) = env::var("MISP_FILTER_NOT_ORGS") {
-            config.misp.filters.not_orgs = val
-                .split(',')
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-                .collect();
-        }
-        if let Ok(val) = env::var("MISP_FILTER_PUBLISH_TIMESTAMP") {
-            config.misp.filters.publish_timestamp = Some(val);
-        }
-        if let Ok(val) = env::var("MISP_FILTER_TIMESTAMP") {
-            config.misp.filters.timestamp = Some(val);
-        }
-        if let Ok(val) = env::var("MISP_FILTER_FROM") {
-            config.misp.filters.from = Some(val);
-        }
-        if let Ok(val) = env::var("MISP_FILTER_TO") {
-            config.misp.filters.to = Some(val);
-        }
-        if let Ok(val) = env::var("MISP_FILTER_LAST") {
-            config.misp.filters.last = Some(val);
-        }
-        if let Ok(val) = env::var("MISP_FILTER_EVENT_INFO") {
-            config.misp.filters.event_info = Some(val);
-        }
+    /// Apply every supported environment variable that is set. This is the only
+    /// place environment variables are read, so each setting can be overridden
+    /// the same way whether or not a config file was loaded.
+    pub fn apply_env(&mut self) -> Result<()> {
+        // MISP connection
+        env_string("MISP_URL", &mut self.misp.url);
+        env_string("MISP_API_KEY", &mut self.misp.api_key);
+        env_parse("MISP_VERIFY_TLS", &mut self.misp.verify_tls);
+        env_parse("MISP_PAGE_LIMIT", &mut self.misp.page_limit);
+        env_opt_parse("MISP_MAX_EVENTS", &mut self.misp.max_events);
+        env_parse("MISP_PAGE_RETRIES", &mut self.misp.page_retries);
+
+        // MISP filters
+        let f = &mut self.misp.filters;
+        env_parse("MISP_FILTER_PUBLISHED", &mut f.published);
+        env_list("MISP_FILTER_TAGS", &mut f.tags);
+        env_list("MISP_FILTER_NOT_TAGS", &mut f.not_tags);
+        env_list("MISP_FILTER_ORGS", &mut f.orgs);
+        env_list("MISP_FILTER_NOT_ORGS", &mut f.not_orgs);
+        env_opt_string("MISP_FILTER_PUBLISH_TIMESTAMP", &mut f.publish_timestamp);
+        env_opt_string("MISP_FILTER_TIMESTAMP", &mut f.timestamp);
+        env_opt_string("MISP_FILTER_FROM", &mut f.from);
+        env_opt_string("MISP_FILTER_TO", &mut f.to);
+        env_opt_string("MISP_FILTER_LAST", &mut f.last);
+        env_opt_string("MISP_FILTER_EVENT_INFO", &mut f.event_info);
         if let Ok(val) = env::var("MISP_FILTER_THREAT_LEVEL") {
-            config.misp.filters.threat_level_id = Some(
-                val.split(',')
-                    .filter_map(|s| s.trim().parse::<u8>().ok())
-                    .collect(),
-            );
+            let levels: Vec<u8> = val
+                .split(',')
+                .filter_map(|s| s.trim().parse::<u8>().ok())
+                .collect();
+            f.threat_level_id = if levels.is_empty() {
+                None
+            } else {
+                Some(levels)
+            };
         }
-        if let Ok(val) = env::var("MISP_FILTER_TO_IDS") {
-            config.misp.filters.to_ids = val.parse().unwrap_or(true);
-        }
-        if let Ok(val) = env::var("MISP_FILTER_ENFORCE_WARNINGLIST") {
-            config.misp.filters.enforce_warninglist = val.parse().unwrap_or(true);
-        }
-        if let Ok(val) = env::var("MISP_MAX_EVENTS") {
-            config.misp.max_events = val.parse().ok();
-        }
-        if let Ok(val) = env::var("MISP_PAGE_RETRIES") {
-            config.misp.page_retries = val.parse().unwrap_or(default_page_retries());
-        }
-
-        // Override Sentinel settings
-        if let Ok(val) = env::var("AZURE_TENANT_ID") {
-            config.sentinel.tenant_id = val;
-        }
-        if let Ok(val) = env::var("AZURE_CLIENT_ID") {
-            config.sentinel.client_id = val;
-        }
-        if let Ok(val) = env::var("AZURE_CLIENT_SECRET") {
-            config.sentinel.client_secret = val;
-        }
-        if let Ok(val) = env::var("SENTINEL_WORKSPACE_ID") {
-            config.sentinel.workspace_id = val;
+        env_parse("MISP_FILTER_TO_IDS", &mut f.to_ids);
+        env_parse(
+            "MISP_FILTER_ENFORCE_WARNINGLIST",
+            &mut f.enforce_warninglist,
+        );
+        env_parse("MISP_FILTER_INCLUDE_EVENT_TAGS", &mut f.include_event_tags);
+        if let Ok(val) = env::var("MISP_FILTER_CUSTOM") {
+            f.custom = parse_custom_filters(&val)?;
         }
 
-        // Override sync settings
-        if let Ok(val) = env::var("SYNC_DRY_RUN") {
-            config.sync.dry_run = val.parse().unwrap_or(false);
+        // Sentinel
+        env_string("AZURE_TENANT_ID", &mut self.sentinel.tenant_id);
+        env_string("AZURE_CLIENT_ID", &mut self.sentinel.client_id);
+        env_string("AZURE_CLIENT_SECRET", &mut self.sentinel.client_secret);
+        env_string("SENTINEL_WORKSPACE_ID", &mut self.sentinel.workspace_id);
+        env_string("SENTINEL_SOURCE_SYSTEM", &mut self.sentinel.source_system);
+        env_string("SENTINEL_API_VERSION", &mut self.sentinel.api_version);
+
+        // Sync
+        let s = &mut self.sync;
+        env_parse("SYNC_DAYS_TO_EXPIRE", &mut s.days_to_expire);
+        env_string("SYNC_DAYS_TO_EXPIRE_START", &mut s.days_to_expire_start);
+        if let Ok(val) = env::var("SYNC_TYPE_EXPIRATION") {
+            s.type_expiration = parse_type_expiration(&val);
         }
-        if let Ok(val) = env::var("SYNC_BATCH_SIZE") {
-            config.sync.batch_size = val.parse().unwrap_or(100);
-        }
-        if let Ok(val) = env::var("SYNC_REQUESTS_PER_MINUTE") {
-            config.sync.requests_per_minute = val.parse().unwrap_or(100);
-        }
-        if let Ok(val) = env::var("SYNC_CONCURRENT_PAGE_FETCHES") {
-            config.sync.concurrent_page_fetches = val.parse().unwrap_or(4);
-        }
-        if let Ok(val) = env::var("SYNC_CONCURRENT_UPLOADS") {
-            config.sync.concurrent_uploads = val.parse().unwrap_or(4);
-        }
-        if let Ok(val) = env::var("SYNC_PARALLEL_CONVERSION") {
-            config.sync.parallel_conversion = val.parse().unwrap_or(true);
-        }
-        if let Ok(val) = env::var("SYNC_STREAM_PAGES") {
-            config.sync.stream_pages = val.parse().unwrap_or(true);
-        }
-        if let Ok(val) = env::var("SYNC_REVOKE_DISABLED_TO_IDS") {
-            config.sync.revoke_disabled_to_ids = val.parse().unwrap_or(false);
-        }
-        if let Ok(val) = env::var("SYNC_TO_IDS_LOOKBACK") {
-            config.sync.to_ids_lookback = val;
-        }
+        env_parse("SYNC_DEFAULT_CONFIDENCE", &mut s.default_confidence);
         if let Ok(val) = env::var("SYNC_INCLUDE_TYPES") {
-            config.sync.include_types = parse_type_list(&val);
+            s.include_types = parse_type_list(&val);
         }
         if let Ok(val) = env::var("SYNC_EXCLUDE_TYPES") {
-            config.sync.exclude_types = parse_type_list(&val);
+            s.exclude_types = parse_type_list(&val);
+        }
+        env_parse("SYNC_DRY_RUN", &mut s.dry_run);
+        env_parse("SYNC_BATCH_SIZE", &mut s.batch_size);
+        env_parse("SYNC_REQUESTS_PER_MINUTE", &mut s.requests_per_minute);
+        env_parse(
+            "SYNC_CONCURRENT_PAGE_FETCHES",
+            &mut s.concurrent_page_fetches,
+        );
+        env_parse("SYNC_CONCURRENT_UPLOADS", &mut s.concurrent_uploads);
+        env_parse("SYNC_PARALLEL_CONVERSION", &mut s.parallel_conversion);
+        env_parse("SYNC_STREAM_PAGES", &mut s.stream_pages);
+        env_parse("SYNC_REVOKE_DISABLED_TO_IDS", &mut s.revoke_disabled_to_ids);
+        env_string("SYNC_TO_IDS_LOOKBACK", &mut s.to_ids_lookback);
+        env_parse("SYNC_VERBOSE", &mut s.verbose);
+        env_parse("SYNC_FLATTEN_ATTRIBUTES", &mut s.flatten_attributes);
+        env_parse("SYNC_IGNORE_LOCAL_TAGS", &mut s.ignore_local_tags);
+        env_parse(
+            "SYNC_WRITE_PARSED_INDICATORS",
+            &mut s.write_parsed_indicators,
+        );
+        env_parse("SYNC_WRITE_PARSED_EVENT_IDS", &mut s.write_parsed_event_ids);
+        // The upload API takes at most 100 objects per request and 100 requests
+        // per minute, whatever the source of the setting.
+        s.batch_size = s.batch_size.min(100);
+        s.requests_per_minute = s.requests_per_minute.min(100);
+
+        // Key Vault
+        if let Ok(url) = env::var("AZURE_KEYVAULT_URL") {
+            match self.keyvault.as_mut() {
+                Some(kv) => kv.vault_url = url,
+                None => {
+                    self.keyvault = Some(KeyVaultConfig {
+                        vault_url: url,
+                        misp_api_key_secret: None,
+                        sentinel_client_secret: None,
+                    })
+                }
+            }
+        }
+        if let Some(kv) = self.keyvault.as_mut() {
+            env_opt_string("KEYVAULT_MISP_API_KEY_SECRET", &mut kv.misp_api_key_secret);
+            env_opt_string(
+                "KEYVAULT_SENTINEL_CLIENT_SECRET",
+                &mut kv.sentinel_client_secret,
+            );
         }
 
-        Ok(config)
+        Ok(())
     }
 
     /// Load secrets from Azure Key Vault
@@ -828,6 +697,93 @@ pub fn parse_type_list(s: &str) -> Vec<String> {
         .collect()
 }
 
+/// Set a string from an environment variable, if set.
+fn env_string(name: &str, target: &mut String) {
+    if let Ok(val) = env::var(name) {
+        *target = val;
+    }
+}
+
+/// Set an optional string from an environment variable. An empty value clears
+/// it, for example MISP_FILTER_PUBLISH_TIMESTAMP= removes the default window.
+fn env_opt_string(name: &str, target: &mut Option<String>) {
+    if let Ok(val) = env::var(name) {
+        let val = val.trim();
+        *target = if val.is_empty() {
+            None
+        } else {
+            Some(val.to_string())
+        };
+    }
+}
+
+/// Parse a value from an environment variable. An invalid value keeps the
+/// current setting and logs a warning, instead of silently using a default.
+fn env_parse<T: std::str::FromStr>(name: &str, target: &mut T) {
+    if let Ok(val) = env::var(name) {
+        match val.trim().parse() {
+            Ok(v) => *target = v,
+            Err(_) => warn!("Ignoring {}={:?}: not a valid value", name, val),
+        }
+    }
+}
+
+/// Like `env_parse` for an optional number; an empty value clears it.
+fn env_opt_parse<T: std::str::FromStr>(name: &str, target: &mut Option<T>) {
+    if let Ok(val) = env::var(name) {
+        let val = val.trim();
+        if val.is_empty() {
+            *target = None;
+        } else {
+            match val.parse() {
+                Ok(v) => *target = Some(v),
+                Err(_) => warn!("Ignoring {}={:?}: not a valid value", name, val),
+            }
+        }
+    }
+}
+
+/// Set a comma-separated list from an environment variable, if set.
+fn env_list(name: &str, target: &mut Vec<String>) {
+    if let Ok(val) = env::var(name) {
+        *target = val
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+    }
+}
+
+/// Parse MISP_FILTER_CUSTOM: either a JSON object, such as
+/// `{"category": ["Network activity", "Payload delivery"], "eventid": 42}`,
+/// or `key=value` pairs separated by commas, such as `category=Network activity,eventid=42`.
+/// A pair's value is read as JSON when it parses (numbers, true/false), and as
+/// a string otherwise. Use the JSON object form for lists.
+pub fn parse_custom_filters(s: &str) -> Result<HashMap<String, serde_json::Value>> {
+    let s = s.trim();
+    if s.is_empty() {
+        return Ok(HashMap::new());
+    }
+    if s.starts_with('{') {
+        return serde_json::from_str(s)
+            .map_err(|e| Error::Config(format!("MISP_FILTER_CUSTOM is not a JSON object: {}", e)));
+    }
+    let mut out = HashMap::new();
+    for pair in s.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        let (key, value) = pair.split_once('=').ok_or_else(|| {
+            Error::Config(format!(
+                "MISP_FILTER_CUSTOM entry {:?} is not key=value",
+                pair
+            ))
+        })?;
+        let value = value.trim();
+        let json = serde_json::from_str(value)
+            .unwrap_or_else(|_| serde_json::Value::String(value.to_string()));
+        out.insert(key.trim().to_string(), json);
+    }
+    Ok(out)
+}
+
 /// Accept either the string "all" (or a comma-separated string) or an array.
 fn deserialize_type_list<'de, D>(deserializer: D) -> std::result::Result<Vec<String>, D::Error>
 where
@@ -907,5 +863,75 @@ mod type_filter_tests {
         c.sync.include_types = vec!["ipv4-addr".into()];
         let err = c.validate().unwrap_err().to_string();
         assert!(err.contains("ipv4-addr"), "{err}");
+    }
+}
+
+#[cfg(test)]
+mod env_tests {
+    use super::*;
+
+    #[test]
+    fn default_matches_empty_config_file() {
+        let from_toml: Config = toml::from_str("[misp]\nurl = \"\"\napi_key = \"\"\n[sentinel]\ntenant_id = \"\"\nclient_id = \"\"\nclient_secret = \"\"\nworkspace_id = \"\"\n[sync]\n").unwrap();
+        let d = Config::default();
+        assert_eq!(
+            serde_json::to_value(&from_toml).unwrap(),
+            serde_json::to_value(&d).unwrap()
+        );
+    }
+
+    #[test]
+    fn custom_filters_parse() {
+        let c =
+            parse_custom_filters("category=Network activity, eventid=42, deleted=false").unwrap();
+        assert_eq!(c["category"], serde_json::json!("Network activity"));
+        assert_eq!(c["eventid"], serde_json::json!(42));
+        assert_eq!(c["deleted"], serde_json::json!(false));
+        let c = parse_custom_filters(r#"{"category": ["A", "B"]}"#).unwrap();
+        assert_eq!(c["category"], serde_json::json!(["A", "B"]));
+        assert!(parse_custom_filters("novalue").is_err());
+        assert!(parse_custom_filters("").unwrap().is_empty());
+    }
+
+    // The only test that touches the process environment, so it cannot race.
+    #[test]
+    fn env_overrides_file_values() {
+        let mut c: Config = toml::from_str(
+            "[misp]\nurl = \"https://file\"\napi_key = \"k\"\n[misp.filters]\nlast = \"7d\"\n\
+             [sentinel]\ntenant_id = \"t\"\nclient_id = \"c\"\nclient_secret = \"s\"\nworkspace_id = \"w\"\n\
+             [sync]\ndays_to_expire = 10\nbatch_size = 50\n\
+             [keyvault]\nvault_url = \"https://kv-file\"\n",
+        )
+        .unwrap();
+        let vars = [
+            ("MISP_URL", "https://env"),
+            ("SYNC_DAYS_TO_EXPIRE", "30"),
+            ("SENTINEL_SOURCE_SYSTEM", "MyMISP"),
+            ("SYNC_TYPE_EXPIRATION", "url:365"),
+            ("SYNC_BATCH_SIZE", "not-a-number"),
+            ("SYNC_REQUESTS_PER_MINUTE", "500"),
+            ("MISP_FILTER_LAST", ""),
+            ("MISP_FILTER_CUSTOM", "eventid=42"),
+            ("KEYVAULT_MISP_API_KEY_SECRET", "misp-key"),
+        ];
+        for (k, v) in vars {
+            env::set_var(k, v);
+        }
+        let result = c.apply_env();
+        for (k, _) in vars {
+            env::remove_var(k);
+        }
+        result.unwrap();
+        assert_eq!(c.misp.url, "https://env");
+        assert_eq!(c.sync.days_to_expire, 30);
+        assert_eq!(c.sentinel.source_system, "MyMISP");
+        assert_eq!(c.sync.type_expiration.get("url"), Some(&365));
+        assert_eq!(c.sync.batch_size, 50, "invalid value keeps the file value");
+        assert_eq!(c.sync.requests_per_minute, 100, "clamped to the API limit");
+        assert_eq!(c.misp.filters.last, None, "empty value clears");
+        assert_eq!(c.misp.filters.custom["eventid"], serde_json::json!(42));
+        let kv = c.keyvault.unwrap();
+        assert_eq!(kv.vault_url, "https://kv-file");
+        assert_eq!(kv.misp_api_key_secret.as_deref(), Some("misp-key"));
     }
 }

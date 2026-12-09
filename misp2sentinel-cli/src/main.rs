@@ -139,13 +139,7 @@ fn init_logging(verbose: bool, json: bool) {
 }
 
 fn load_config(args: &Args) -> Result<Config> {
-    let mut config = if let Some(ref path) = args.config {
-        info!("Loading configuration from: {}", path);
-        Config::from_file(path)?
-    } else {
-        info!("Loading configuration from environment variables");
-        Config::load()?
-    };
+    let mut config = Config::load_from(args.config.as_deref())?;
 
     // Apply CLI overrides
     if let Some(ref url) = args.misp_url {
