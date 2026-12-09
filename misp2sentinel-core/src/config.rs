@@ -173,8 +173,8 @@ pub struct SyncConfig {
     #[serde(default = "default_days_to_expire_start")]
     pub days_to_expire_start: String,
 
-    /// Per-type expiration overrides (days)
-    /// Example: {"ipv4-addr": 180, "domain-name": 365}
+    /// Per-type expiration overrides in days, keyed by STIX object type (see
+    /// `STIX_OBJECT_TYPES`). Example: {"ipv4-addr": 180, "domain-name": 365}
     #[serde(default)]
     pub type_expiration: HashMap<String, u32>,
 
@@ -521,7 +521,7 @@ impl Config {
         env_parse("SYNC_DAYS_TO_EXPIRE", &mut s.days_to_expire);
         env_string("SYNC_DAYS_TO_EXPIRE_START", &mut s.days_to_expire_start);
         if let Ok(val) = env::var("SYNC_TYPE_EXPIRATION") {
-            s.type_expiration = parse_type_expiration(&val);
+            s.type_expiration = parse_type_expiration(&val)?;
         }
         env_parse("SYNC_DEFAULT_CONFIDENCE", &mut s.default_confidence);
         if let Ok(val) = env::var("SYNC_INCLUDE_TYPES") {
@@ -640,6 +640,7 @@ impl Config {
         if self.sentinel.workspace_id.is_empty() {
             return Err(Error::Config("Sentinel workspace ID is required".into()));
         }
+        validate_type_expiration(&self.sync.type_expiration)?;
         if self.misp.filters.last.is_some() {
             return Err(Error::Config(
                 "misp.filters.last was removed: use publish_timestamp, which MISP matches against the same field".into(),
@@ -793,18 +794,76 @@ where
     })
 }
 
-/// Parse type expiration from string format: "ipv4-addr:180,domain-name:365"
-fn parse_type_expiration(s: &str) -> HashMap<String, u32> {
-    s.split(',')
-        .filter_map(|pair| {
-            let parts: Vec<&str> = pair.split(':').collect();
-            if parts.len() == 2 {
-                Some((parts[0].trim().to_string(), parts[1].trim().parse().ok()?))
-            } else {
-                None
-            }
-        })
-        .collect()
+/// STIX object types that indicator patterns can start with, the valid keys of
+/// `type_expiration`.
+pub const STIX_OBJECT_TYPES: &[&str] = &[
+    "autonomous-system",
+    "domain-name",
+    "email-addr",
+    "email-message",
+    "file",
+    "ipv4-addr",
+    "ipv6-addr",
+    "mac-addr",
+    "mutex",
+    "network-traffic",
+    "process",
+    "url",
+    "user-account",
+    "windows-registry-key",
+    "x509-certificate",
+];
+
+/// Parse SYNC_TYPE_EXPIRATION, e.g. "ipv4-addr:180,url:365". Every entry must
+/// be `type:days` with a known STIX object type and a whole number of days of
+/// at least 1; anything else is an error, so a typo stops the run.
+pub fn parse_type_expiration(s: &str) -> Result<HashMap<String, u32>> {
+    let mut out = HashMap::new();
+    for entry in s.split(',').map(str::trim).filter(|e| !e.is_empty()) {
+        let (key, days) = entry.split_once(':').ok_or_else(|| {
+            Error::Config(format!(
+                "SYNC_TYPE_EXPIRATION entry {:?} is not type:days (example: ipv4-addr:180)",
+                entry
+            ))
+        })?;
+        let key = key.trim().to_string();
+        let days: u32 = days.trim().parse().map_err(|_| {
+            Error::Config(format!(
+                "SYNC_TYPE_EXPIRATION entry {:?}: days must be a whole number",
+                entry
+            ))
+        })?;
+        if out.insert(key.clone(), days).is_some() {
+            return Err(Error::Config(format!(
+                "SYNC_TYPE_EXPIRATION lists {} more than once",
+                key
+            )));
+        }
+    }
+    validate_type_expiration(&out)?;
+    Ok(out)
+}
+
+/// Check type_expiration from any source: known STIX types, days >= 1.
+fn validate_type_expiration(map: &HashMap<String, u32>) -> Result<()> {
+    let mut keys: Vec<&String> = map.keys().collect();
+    keys.sort();
+    for key in keys {
+        if !STIX_OBJECT_TYPES.contains(&key.as_str()) {
+            return Err(Error::Config(format!(
+                "type_expiration has unknown STIX object type {:?} (valid: {})",
+                key,
+                STIX_OBJECT_TYPES.join(", ")
+            )));
+        }
+        if map[key] == 0 {
+            return Err(Error::Config(format!(
+                "type_expiration for {} must be at least 1 day",
+                key
+            )));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -874,6 +933,40 @@ mod env_tests {
         assert_eq!(c["category"], serde_json::json!(["A", "B"]));
         assert!(parse_custom_filters("novalue").is_err());
         assert!(parse_custom_filters("").unwrap().is_empty());
+    }
+
+    #[test]
+    fn type_expiration_format_is_enforced() {
+        let m = parse_type_expiration(" ipv4-addr:180, url:365 ,").unwrap();
+        assert_eq!(m.get("ipv4-addr"), Some(&180));
+        assert_eq!(m.get("url"), Some(&365));
+        assert!(parse_type_expiration("").unwrap().is_empty());
+        for bad in [
+            "url=365",
+            "url:abc",
+            "url:-1",
+            "url:0",
+            "ipv4:180",
+            "ip-dst:180",
+            "url:365,url:30",
+            "url",
+        ] {
+            assert!(parse_type_expiration(bad).is_err(), "{bad} was accepted");
+        }
+    }
+
+    #[test]
+    fn type_expiration_keys_checked_from_toml() {
+        let mut c: Config = toml::from_str(
+            "[misp]\nurl = \"u\"\napi_key = \"k\"\n\
+             [sentinel]\ntenant_id = \"t\"\nclient_id = \"c\"\nclient_secret = \"s\"\nworkspace_id = \"w\"\n\
+             [sync.type_expiration]\n\"ipv4-addr\" = 180\n",
+        )
+        .unwrap();
+        assert!(c.validate().is_ok());
+        c.sync.type_expiration.insert("domain".into(), 30);
+        let err = c.validate().unwrap_err().to_string();
+        assert!(err.contains("domain"), "{err}");
     }
 
     #[test]

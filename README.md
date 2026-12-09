@@ -255,8 +255,11 @@ Every indicator gets a `valid_from` and a `valid_until`:
    event's `timestamp`.
 2. **Lifetime in days** is the `SYNC_TYPE_EXPIRATION` value for the
    indicator's STIX type if there is one, else `SYNC_DAYS_TO_EXPIRE` (50).
-   Type keys are STIX object types: `ipv4-addr`, `ipv6-addr`, `domain-name`,
-   `url`, `file`, `email-addr`, `windows-registry-key`.
+   Type keys are the STIX object types patterns start with: `ipv4-addr`,
+   `ipv6-addr`, `domain-name`, `url`, `file`, `email-addr`, `email-message`,
+   `autonomous-system`, `mac-addr`, `mutex`, `network-traffic`, `process`,
+   `user-account`, `windows-registry-key`, `x509-certificate`. A malformed
+   entry, an unknown type or 0 days stops the run with an error.
 3. **`valid_until`** is `valid_from` plus the lifetime
    (`SYNC_DAYS_TO_EXPIRE_START=valid_from`, the default), or the time of the
    run plus the lifetime (`SYNC_DAYS_TO_EXPIRE_START=current_date`).
