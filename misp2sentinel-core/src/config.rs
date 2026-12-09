@@ -220,6 +220,17 @@ pub struct SyncConfig {
     #[serde(default = "default_true")]
     pub stream_pages: bool,
 
+    /// After the sync, revoke the indicators of attributes whose to_ids flag was
+    /// turned off in MISP within `to_ids_lookback` (default: true)
+    #[serde(default = "default_true")]
+    pub revoke_disabled_to_ids: bool,
+
+    /// How far back to look for attributes whose to_ids was turned off, in MISP
+    /// timestamp format such as "1d" or "12h". Keep it longer than the interval
+    /// between runs (default: "1d")
+    #[serde(default = "default_to_ids_lookback")]
+    pub to_ids_lookback: String,
+
     /// Enable verbose logging
     #[serde(default)]
     pub verbose: bool,
@@ -256,6 +267,10 @@ pub struct KeyVaultConfig {
 }
 
 // Default value functions
+fn default_to_ids_lookback() -> String {
+    "1d".to_string()
+}
+
 fn default_page_retries() -> u32 {
     3
 }
@@ -352,6 +367,8 @@ impl Default for SyncConfig {
             concurrent_uploads: default_concurrent_uploads(),
             parallel_conversion: true,
             stream_pages: true,
+            revoke_disabled_to_ids: true,
+            to_ids_lookback: default_to_ids_lookback(),
             verbose: false,
             flatten_attributes: true,
             ignore_local_tags: true,
@@ -496,6 +513,11 @@ impl Config {
                 stream_pages: env::var("SYNC_STREAM_PAGES")
                     .map(|v| v.parse().unwrap_or(true))
                     .unwrap_or(true),
+                revoke_disabled_to_ids: env::var("SYNC_REVOKE_DISABLED_TO_IDS")
+                    .map(|v| v.parse().unwrap_or(true))
+                    .unwrap_or(true),
+                to_ids_lookback: env::var("SYNC_TO_IDS_LOOKBACK")
+                    .unwrap_or_else(|_| default_to_ids_lookback()),
                 verbose: env::var("SYNC_VERBOSE")
                     .map(|v| v.parse().unwrap_or(false))
                     .unwrap_or(false),
@@ -663,6 +685,12 @@ impl Config {
         }
         if let Ok(val) = env::var("SYNC_STREAM_PAGES") {
             config.sync.stream_pages = val.parse().unwrap_or(true);
+        }
+        if let Ok(val) = env::var("SYNC_REVOKE_DISABLED_TO_IDS") {
+            config.sync.revoke_disabled_to_ids = val.parse().unwrap_or(true);
+        }
+        if let Ok(val) = env::var("SYNC_TO_IDS_LOOKBACK") {
+            config.sync.to_ids_lookback = val;
         }
 
         Ok(config)

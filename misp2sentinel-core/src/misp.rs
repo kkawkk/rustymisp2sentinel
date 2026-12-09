@@ -276,26 +276,80 @@ impl MispClient {
         page: u32,
         limit: u32,
     ) -> Result<Vec<MispEvent>> {
-        let mut attempt = 0u32;
-        loop {
-            match self.fetch_page_once(config, page, limit).await {
-                Ok(events) => return Ok(events),
-                Err((e, true)) if attempt < config.page_retries => {
-                    attempt += 1;
-                    let wait = std::time::Duration::from_secs(2u64 << (attempt - 1).min(5));
-                    warn!(
-                        "MISP page {} failed ({}), retry {}/{} in {}s",
-                        page,
-                        e,
-                        attempt,
-                        config.page_retries,
-                        wait.as_secs()
-                    );
-                    tokio::time::sleep(wait).await;
-                }
-                Err((e, _)) => return Err(e),
+        with_retries("events", page, config.page_retries, || {
+            self.fetch_page_once(config, page, limit)
+        })
+        .await
+    }
+
+    /// Attributes whose to_ids flag is off and that changed within `lookback`
+    /// (MISP timestamp format, e.g. "1d"). Paged, with the same retries as
+    /// event pages; a page that keeps failing is an error.
+    pub async fn fetch_disabled_to_ids(
+        &self,
+        config: &MispConfig,
+        lookback: &str,
+    ) -> Result<Vec<MispAttribute>> {
+        const LIMIT: u32 = 1000;
+        let mut all = Vec::new();
+        for page in 1.. {
+            let body = serde_json::json!({
+                "returnFormat": "json",
+                "to_ids": 0,
+                "timestamp": lookback,
+                "published": config.filters.published,
+                "limit": LIMIT,
+                "page": page,
+            });
+            let attrs = with_retries("attributes", page, config.page_retries, || {
+                self.post_attributes_once(&body)
+            })
+            .await?;
+            let n = attrs.len();
+            all.extend(attrs);
+            if n < LIMIT as usize {
+                break;
             }
         }
+        info!(
+            "Found {} attributes with to_ids turned off (last {})",
+            all.len(),
+            lookback
+        );
+        Ok(all)
+    }
+
+    /// One attempt at an /attributes/restSearch page.
+    async fn post_attributes_once(
+        &self,
+        body: &serde_json::Value,
+    ) -> std::result::Result<Vec<MispAttribute>, (Error, bool)> {
+        let response = self
+            .client
+            .post(format!("{}/attributes/restSearch", self.base_url))
+            .header("Authorization", &self.api_key)
+            .header("Accept", "application/json")
+            .header("Content-Type", "application/json")
+            .json(body)
+            .send()
+            .await
+            .map_err(|e| (Error::MispApi(format!("Request failed: {}", e)), true))?;
+        let status = response.status();
+        if !status.is_success() {
+            let retryable = status.is_server_error() || matches!(status.as_u16(), 408 | 429);
+            let text = response.text().await.unwrap_or_default();
+            return Err((
+                Error::MispApi(format!("MISP API error ({}): {}", status, text)),
+                retryable,
+            ));
+        }
+        let parsed: MispAttributeSearchResponse = response.json().await.map_err(|e| {
+            (
+                Error::MispApi(format!("Failed to parse response: {}", e)),
+                true,
+            )
+        })?;
+        Ok(parsed.response.attributes)
     }
 
     /// One attempt at a page. The error says whether a retry may help.
@@ -480,6 +534,54 @@ pub struct MispSearchResponse {
 pub struct MispEventWrapper {
     #[serde(rename = "Event")]
     pub event: MispEvent,
+}
+
+/// Response of /attributes/restSearch
+#[derive(Debug, Deserialize)]
+pub struct MispAttributeSearchResponse {
+    pub response: MispAttributeList,
+}
+
+/// Attribute list inside an /attributes/restSearch response
+#[derive(Debug, Deserialize)]
+pub struct MispAttributeList {
+    #[serde(rename = "Attribute", default)]
+    pub attributes: Vec<MispAttribute>,
+}
+
+/// Run one request attempt, retrying transient failures (`(err, true)`) with
+/// 2 s, 4 s, 8 s ... backoff, up to `retries` times.
+async fn with_retries<T, F, Fut>(
+    what: &str,
+    page: u32,
+    retries: u32,
+    mut attempt_fn: F,
+) -> Result<T>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = std::result::Result<T, (Error, bool)>>,
+{
+    let mut attempt = 0u32;
+    loop {
+        match attempt_fn().await {
+            Ok(v) => return Ok(v),
+            Err((e, true)) if attempt < retries => {
+                attempt += 1;
+                let wait = std::time::Duration::from_secs(2u64 << (attempt - 1).min(5));
+                warn!(
+                    "MISP {} page {} failed ({}), retry {}/{} in {}s",
+                    what,
+                    page,
+                    e,
+                    attempt,
+                    retries,
+                    wait.as_secs()
+                );
+                tokio::time::sleep(wait).await;
+            }
+            Err((e, _)) => return Err(e),
+        }
+    }
 }
 
 /// Result of fetching one group of MISP pages

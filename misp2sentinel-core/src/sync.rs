@@ -247,6 +247,7 @@ impl Syncer {
             indicators_count: 0,
             upload_pb: self.progress.create_upload_progress(0),
             batch_pb: self.progress.create_batch_progress(0),
+            revoked: 0,
         };
         let mut failed_pages: Vec<u32> = Vec::new();
         let mut page = 1u32;
@@ -273,6 +274,13 @@ impl Syncer {
             }
         }
 
+        // Indicators whose source attribute is no longer an IDS indicator.
+        let revoke_error = if self.config.sync.revoke_disabled_to_ids {
+            self.revoke_disabled_to_ids(&mut st).await.err()
+        } else {
+            None
+        };
+
         // Second chance for pages that failed during the main pass.
         let mut still_failed = Vec::new();
         for p in failed_pages {
@@ -295,6 +303,12 @@ impl Syncer {
                 expired
             );
         }
+        if st.revoked > 0 {
+            info!(
+                "Revoked {} indicators whose to_ids was turned off",
+                st.revoked
+            );
+        }
 
         let total_duration = total_start.elapsed();
         if dry_run {
@@ -314,6 +328,9 @@ impl Syncer {
             );
         }
 
+        if let Some(e) = revoke_error {
+            return Err(e);
+        }
         if !still_failed.is_empty() {
             return Err(Error::MispApi(format!(
                 "{} MISP page(s) could not be fetched: {:?}. Everything else was uploaded; \
@@ -332,6 +349,70 @@ impl Syncer {
             },
             upload_stats: if dry_run { None } else { Some(st.totals) },
         })
+    }
+
+    /// Upload revoked versions of the indicators of attributes whose to_ids was
+    /// turned off in MISP within `to_ids_lookback`. The indicator ID is derived
+    /// from the attribute UUID, so the revoked object replaces the one uploaded
+    /// while the attribute was still an IDS indicator.
+    async fn revoke_disabled_to_ids(&mut self, st: &mut StreamState) -> Result<()> {
+        let attrs = self
+            .misp_client
+            .fetch_disabled_to_ids(&self.config.misp, &self.config.sync.to_ids_lookback)
+            .await?;
+        let now = Utc::now();
+        let revocations: Vec<StixIndicator> = attrs
+            .iter()
+            .filter(|a| self.should_include_type(&a.attr_type))
+            .filter_map(|a| self.revocation_indicator(a, now))
+            .collect();
+        info!(
+            "Revoking {} indicators whose to_ids was turned off",
+            revocations.len()
+        );
+        st.revoked += revocations.len();
+        if revocations.is_empty() || self.config.sync.dry_run {
+            return Ok(());
+        }
+        st.upload_pb.inc_length(revocations.len() as u64);
+        let sentinel_client = self
+            .sentinel_client
+            .as_mut()
+            .ok_or_else(|| Error::Config("Sentinel client not initialized".into()))?;
+        let stats = sentinel_client
+            .upload_indicators_concurrent_with_progress(
+                revocations,
+                self.config.sync.batch_size,
+                self.config.sync.requests_per_minute,
+                self.config.sync.concurrent_uploads,
+                st.upload_pb.clone(),
+                st.batch_pb.clone(),
+            )
+            .await?;
+        if stats.failed > 0 {
+            warn!("{} revocations were not accepted by Sentinel", stats.failed);
+        }
+        Ok(())
+    }
+
+    /// Revoked STIX object for an attribute, with the same ID as its indicator.
+    fn revocation_indicator(
+        &self,
+        attr: &MispAttribute,
+        now: chrono::DateTime<Utc>,
+    ) -> Option<StixIndicator> {
+        let pattern = self.create_pattern_for_attribute(attr)?;
+        let valid_from = attribute_valid_from(attr, None, now);
+        let mut indicator = StixIndicator::new_with_deterministic_id(
+            &attr.uuid,
+            pattern,
+            "stix".to_string(),
+            valid_from,
+        );
+        indicator.revoked = true;
+        // valid_until must stay after valid_from
+        indicator.valid_until = Some(now.max(valid_from + Duration::seconds(1)));
+        Some(indicator)
     }
 
     /// Convert one batch of events, skip patterns already sent in this run, and
@@ -916,6 +997,7 @@ struct StreamState {
     indicators_count: usize,
     upload_pb: indicatif::ProgressBar,
     batch_pb: indicatif::ProgressBar,
+    revoked: usize,
 }
 
 /// 64-bit hash of a STIX pattern, for run-wide de-duplication without keeping
@@ -934,6 +1016,15 @@ fn indicator_valid_from(
     attr: &MispAttribute,
     now: chrono::DateTime<Utc>,
 ) -> chrono::DateTime<Utc> {
+    attribute_valid_from(attr, Some(&event.timestamp), now)
+}
+
+/// valid_from from the attribute alone, with an optional event timestamp fallback.
+fn attribute_valid_from(
+    attr: &MispAttribute,
+    event_timestamp: Option<&str>,
+    now: chrono::DateTime<Utc>,
+) -> chrono::DateTime<Utc> {
     let from_epoch = |s: &str| {
         s.trim()
             .parse::<i64>()
@@ -945,7 +1036,7 @@ fn indicator_valid_from(
         .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
         .map(|dt| dt.with_timezone(&Utc))
         .or_else(|| from_epoch(&attr.timestamp))
-        .or_else(|| from_epoch(&event.timestamp))
+        .or_else(|| event_timestamp.and_then(from_epoch))
         .unwrap_or(now)
 }
 

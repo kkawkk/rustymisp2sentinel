@@ -118,6 +118,13 @@ parallel_conversion = true
 # total number of events. Set to false to load all events before uploading.
 stream_pages = true
 
+# After the sync, look up attributes whose to_ids flag was turned off in MISP within
+# to_ids_lookback and upload a revoked version of their indicator (same indicator
+# ID, revoked = true, valid_until = now). Needs stream_pages = true. Keep the
+# lookback longer than the interval between runs. (defaults: true, "1d")
+revoke_disabled_to_ids = true
+to_ids_lookback = "1d"
+
 # Per-type expiration overrides (days)
 # Matches Python days_to_expire_mapping
 # [sync.type_expiration]
