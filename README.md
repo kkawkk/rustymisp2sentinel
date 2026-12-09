@@ -14,6 +14,7 @@ This fork of [lnfernux/rustymisp2sentinel](https://github.com/lnfernux/rustymisp
 | MISP page recovery | A failed page is retried with backoff (`page_retries`, default 3), and pages that still fail are fetched again at the end of the run. If any page is still missing, the run exits with an error that lists it. |
 | Expiry from `valid_from` | `valid_until` is `valid_from` (MISP `first_seen`, else the attribute timestamp) plus `days_to_expire` or the per-type value from `type_expiration`. Indicators that have already expired are not uploaded. `days_to_expire_start = "current_date"` restores counting from the run date. |
 | `to_ids` revocation (opt-in) | With `SYNC_REVOKE_DISABLED_TO_IDS=true`, attributes whose `to_ids` was turned off within `to_ids_lookback` are uploaded again as `revoked` indicators with the same ID. This uses the upload API only, with no extra permissions. |
+| Attribute type selection | Send `all` supported MISP attribute types or only a chosen list (`include_types`, `exclude_types`), as a string or array in the config file or as environment variables. Type names are checked at startup. |
 | API version | The example config uses the STIX Objects API version `2024-02-01-preview`. |
 | Container image and CI | Distroless non-root image built with `cargo-auditable`, published to GHCR on tags with SBOM and provenance. Release binaries, Trivy scanning, and Dependabot for Cargo, Actions and Docker. |
 
@@ -192,6 +193,8 @@ See [docs/FILTERS.md](docs/FILTERS.md) for full configuration options.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
+| `SYNC_INCLUDE_TYPES` | `all` | MISP attribute types to send: `all`, or a comma-separated list such as `ip-dst,domain,url,sha256`. Unknown types stop the run with an error |
+| `SYNC_EXCLUDE_TYPES` | empty | MISP attribute types never to send, applied after `SYNC_INCLUDE_TYPES` |
 | `SYNC_STREAM_PAGES` | `true` | Process MISP pages as they arrive instead of loading all events first |
 | `MISP_PAGE_RETRIES` | `3` | Retries per failed MISP page (backoff 2, 4, 8 s), plus one final pass |
 | `SYNC_DAYS_TO_EXPIRE` | `50` | Indicator lifetime in days, unless `type_expiration` sets one for the type |

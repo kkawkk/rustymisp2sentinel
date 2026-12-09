@@ -13,6 +13,7 @@ use std::path::Path;
 use tracing::info;
 
 use crate::error::{Error, Result};
+use crate::misp::ACTIONABLE_TYPES;
 
 /// Main configuration struct
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -181,12 +182,13 @@ pub struct SyncConfig {
     #[serde(default = "default_confidence")]
     pub default_confidence: u8,
 
-    /// Indicator types to include (empty = all supported)
-    #[serde(default)]
+    /// MISP attribute types to send: "all" (default) or a list such as
+    /// ["ip-dst", "domain", "sha256"]. Only types in `ACTIONABLE_TYPES` are valid.
+    #[serde(default, deserialize_with = "deserialize_type_list")]
     pub include_types: Vec<String>,
 
-    /// Indicator types to exclude
-    #[serde(default)]
+    /// MISP attribute types never to send (applied after `include_types`)
+    #[serde(default, deserialize_with = "deserialize_type_list")]
     pub exclude_types: Vec<String>,
 
     /// Dry run mode - parse without uploading
@@ -488,10 +490,10 @@ impl Config {
                     .map(|v| v.parse().unwrap_or(50))
                     .unwrap_or(50),
                 include_types: env::var("SYNC_INCLUDE_TYPES")
-                    .map(|v| v.split(',').map(|s| s.trim().to_string()).collect())
+                    .map(|v| parse_type_list(&v))
                     .unwrap_or_default(),
                 exclude_types: env::var("SYNC_EXCLUDE_TYPES")
-                    .map(|v| v.split(',').map(|s| s.trim().to_string()).collect())
+                    .map(|v| parse_type_list(&v))
                     .unwrap_or_default(),
                 dry_run: env::var("SYNC_DRY_RUN")
                     .map(|v| v.parse().unwrap_or(false))
@@ -693,6 +695,12 @@ impl Config {
         if let Ok(val) = env::var("SYNC_TO_IDS_LOOKBACK") {
             config.sync.to_ids_lookback = val;
         }
+        if let Ok(val) = env::var("SYNC_INCLUDE_TYPES") {
+            config.sync.include_types = parse_type_list(&val);
+        }
+        if let Ok(val) = env::var("SYNC_EXCLUDE_TYPES") {
+            config.sync.exclude_types = parse_type_list(&val);
+        }
 
         Ok(config)
     }
@@ -785,8 +793,65 @@ impl Config {
         if self.sentinel.workspace_id.is_empty() {
             return Err(Error::Config("Sentinel workspace ID is required".into()));
         }
+        for (name, list) in [
+            ("include_types", &self.sync.include_types),
+            ("exclude_types", &self.sync.exclude_types),
+        ] {
+            let unknown: Vec<&str> = list
+                .iter()
+                .map(String::as_str)
+                .filter(|t| !ACTIONABLE_TYPES.contains(t))
+                .collect();
+            if !unknown.is_empty() {
+                return Err(Error::Config(format!(
+                    "{} has unsupported MISP attribute types: {} (supported: {})",
+                    name,
+                    unknown.join(", "),
+                    ACTIONABLE_TYPES.join(", ")
+                )));
+            }
+        }
         Ok(())
     }
+}
+
+/// Parse a comma-separated list of MISP attribute types. "all" or an empty
+/// value means every supported type, stored as an empty list.
+pub fn parse_type_list(s: &str) -> Vec<String> {
+    if s.trim().eq_ignore_ascii_case("all") {
+        return Vec::new();
+    }
+    s.split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Accept either the string "all" (or a comma-separated string) or an array.
+fn deserialize_type_list<'de, D>(deserializer: D) -> std::result::Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum TypeList {
+        One(String),
+        Many(Vec<String>),
+    }
+    Ok(match TypeList::deserialize(deserializer)? {
+        TypeList::One(s) => parse_type_list(&s),
+        TypeList::Many(v) => {
+            if v.len() == 1 && v[0].trim().eq_ignore_ascii_case("all") {
+                Vec::new()
+            } else {
+                v.into_iter()
+                    .map(|t| t.trim().to_string())
+                    .filter(|t| !t.is_empty())
+                    .collect()
+            }
+        }
+    })
 }
 
 /// Parse type expiration from string format: "ipv4-addr:180,domain-name:365"
@@ -801,4 +866,46 @@ fn parse_type_expiration(s: &str) -> HashMap<String, u32> {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod type_filter_tests {
+    use super::*;
+
+    #[test]
+    fn all_means_every_type() {
+        assert!(parse_type_list("all").is_empty());
+        assert!(parse_type_list(" ALL ").is_empty());
+        assert!(parse_type_list("").is_empty());
+        assert_eq!(
+            parse_type_list("ip-dst, domain,,sha256"),
+            vec!["ip-dst", "domain", "sha256"]
+        );
+    }
+
+    #[test]
+    fn toml_accepts_string_or_array() {
+        let c: SyncConfig = toml::from_str(r#"include_types = "all""#).unwrap();
+        assert!(c.include_types.is_empty());
+        let c: SyncConfig = toml::from_str(r#"include_types = ["ip-dst", "url"]"#).unwrap();
+        assert_eq!(c.include_types, vec!["ip-dst", "url"]);
+        let c: SyncConfig = toml::from_str("").unwrap();
+        assert!(c.include_types.is_empty() && c.exclude_types.is_empty());
+    }
+
+    #[test]
+    fn unknown_types_are_rejected() {
+        let mut c = Config::default();
+        c.misp.url = "https://misp.example".into();
+        c.misp.api_key = "k".into();
+        c.sentinel.tenant_id = "t".into();
+        c.sentinel.client_id = "c".into();
+        c.sentinel.client_secret = "s".into();
+        c.sentinel.workspace_id = "w".into();
+        c.sync.include_types = vec!["ip-dst".into(), "sha256".into()];
+        assert!(c.validate().is_ok());
+        c.sync.include_types = vec!["ipv4-addr".into()];
+        let err = c.validate().unwrap_err().to_string();
+        assert!(err.contains("ipv4-addr"), "{err}");
+    }
 }

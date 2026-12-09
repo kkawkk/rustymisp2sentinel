@@ -126,6 +126,17 @@ stream_pages = true
 revoke_disabled_to_ids = false
 to_ids_lookback = "1d"
 
+# MISP attribute types to send to Sentinel: "all" (default) or a list of MISP
+# types. Attributes inside objects are filtered the same way. Unknown types stop
+# the run with an error that lists the supported ones.
+# Env: SYNC_INCLUDE_TYPES=all or SYNC_INCLUDE_TYPES=ip-dst,domain,url,sha256
+include_types = "all"
+# include_types = ["ip-src", "ip-dst", "domain", "hostname", "url", "md5", "sha1", "sha256"]
+
+# MISP attribute types never to send, applied after include_types.
+# Env: SYNC_EXCLUDE_TYPES=filename,email-subject
+# exclude_types = ["filename", "email-subject"]
+
 # Per-type expiration overrides (days)
 # Matches Python days_to_expire_mapping
 # [sync.type_expiration]
@@ -133,12 +144,6 @@ to_ids_lookback = "1d"
 # "ipv6-addr" = 180
 # "domain-name" = 180
 # "url" = 365
-
-# Indicator types to include (empty = all supported)
-# include_types = ["ipv4-addr", "domain-name", "url"]
-
-# Indicator types to exclude
-# exclude_types = ["file"]
 
 # Optional: Key Vault integration for secrets
 # [keyvault]
