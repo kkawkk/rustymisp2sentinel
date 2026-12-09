@@ -142,7 +142,8 @@ include_types = "all"
 # Env: SYNC_EXCLUDE_TYPES=filename,email-subject
 # exclude_types = ["filename", "email-subject"]
 
-# Per-type expiration overrides (days)
+# Per-type expiration overrides (days), keyed by STIX object type.
+# Env: SYNC_TYPE_EXPIRATION=ipv4-addr:180,ipv6-addr:180,domain-name:180,url:365
 # Matches Python days_to_expire_mapping
 # [sync.type_expiration]
 # "ipv4-addr" = 180

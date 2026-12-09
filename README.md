@@ -246,6 +246,46 @@ policy) on the vault. On Azure Container Apps you can also skip this and
 reference the Key Vault secrets as container app secrets mapped to
 `MISP_API_KEY` and `AZURE_CLIENT_SECRET`.
 
+### How indicator validity is calculated
+
+Every indicator gets a `valid_from` and a `valid_until`:
+
+1. **`valid_from`** is the attribute's `first_seen` when it is set; otherwise
+   the attribute's `timestamp` (its last modification in MISP); otherwise the
+   event's `timestamp`.
+2. **Lifetime in days** is the `SYNC_TYPE_EXPIRATION` value for the
+   indicator's STIX type if there is one, else `SYNC_DAYS_TO_EXPIRE` (50).
+   Type keys are STIX object types: `ipv4-addr`, `ipv6-addr`, `domain-name`,
+   `url`, `file`, `email-addr`, `windows-registry-key`.
+3. **`valid_until`** is `valid_from` plus the lifetime
+   (`SYNC_DAYS_TO_EXPIRE_START=valid_from`, the default), or the time of the
+   run plus the lifetime (`SYNC_DAYS_TO_EXPIRE_START=current_date`).
+4. Indicators whose `valid_until` is already in the past are not uploaded;
+   the run summary counts them.
+
+With the default, validity is fixed by MISP data: running the tool again does
+not extend it, so a scheduled run only needs to send what changed. Editing an
+attribute updates its `timestamp` and therefore restarts its lifetime, unless
+`first_seen` is set. With `first_seen` set, an old indicator can already be
+expired and is skipped. With `current_date`, every run that sends an indicator
+extends it, so indicators stay valid only as long as their events are inside
+the MISP time window of the runs. MISP's `last_seen` is not used.
+
+In `config.toml` the same settings are `days_to_expire`, `days_to_expire_start`
+and a `[sync.type_expiration]` table:
+
+```toml
+[sync]
+days_to_expire = 50
+days_to_expire_start = "valid_from"
+
+[sync.type_expiration]
+"ipv4-addr" = 180
+"ipv6-addr" = 180
+"domain-name" = 180
+"url" = 365
+```
+
 ### Sync settings added in this fork
 
 | Variable | Default | Description |
@@ -254,7 +294,8 @@ reference the Key Vault secrets as container app secrets mapped to
 | `SYNC_EXCLUDE_TYPES` | empty | MISP attribute types never to send, applied after `SYNC_INCLUDE_TYPES` |
 | `SYNC_STREAM_PAGES` | `true` | Process MISP pages as they arrive instead of loading all events first |
 | `MISP_PAGE_RETRIES` | `3` | Retries per failed MISP page (backoff 2, 4, 8 s), plus one final pass |
-| `SYNC_DAYS_TO_EXPIRE` | `50` | Indicator lifetime in days, unless `type_expiration` sets one for the type |
+| `SYNC_DAYS_TO_EXPIRE` | `50` | Indicator lifetime in days, unless `SYNC_TYPE_EXPIRATION` sets one for the type |
+| `SYNC_TYPE_EXPIRATION` | empty | Per-type lifetime in days, as `type:days` pairs, e.g. `ipv4-addr:180,ipv6-addr:180,domain-name:180,url:365` |
 | `SYNC_DAYS_TO_EXPIRE_START` | `valid_from` | Count the lifetime from `valid_from`, or from the run date with `current_date` |
 | `SYNC_REQUESTS_PER_MINUTE` | `100` | Client-side upload rate; 429 responses are retried either way |
 | `SYNC_REVOKE_DISABLED_TO_IDS` | `false` | Set to `true` to revoke indicators whose `to_ids` was turned off, in the events selected by the MISP filters |
