@@ -161,6 +161,9 @@ jobs:
       - name: Download binaries
         uses: actions/download-artifact@v8
         with:
+          # Only the CLI binaries: the run also has build-push-action's
+          # *.dockerbuild build record, which is not a release asset.
+          pattern: misp2sentinel-cli-*
           path: dist
           merge-multiple: true
 
