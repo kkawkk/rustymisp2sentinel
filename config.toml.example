@@ -121,8 +121,9 @@ stream_pages = true
 # After the sync, look up attributes whose to_ids flag was turned off in MISP within
 # to_ids_lookback and upload a revoked version of their indicator (same indicator
 # ID, revoked = true, valid_until = now). Needs stream_pages = true. Keep the
-# lookback longer than the interval between runs. (defaults: true, "1d")
-revoke_disabled_to_ids = true
+# lookback longer than the interval between runs. Off by default; enable here or
+# with SYNC_REVOKE_DISABLED_TO_IDS=true. (defaults: false, "1d")
+revoke_disabled_to_ids = false
 to_ids_lookback = "1d"
 
 # Per-type expiration overrides (days)

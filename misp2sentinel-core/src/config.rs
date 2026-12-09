@@ -221,8 +221,9 @@ pub struct SyncConfig {
     pub stream_pages: bool,
 
     /// After the sync, revoke the indicators of attributes whose to_ids flag was
-    /// turned off in MISP within `to_ids_lookback` (default: true)
-    #[serde(default = "default_true")]
+    /// turned off in MISP within `to_ids_lookback`. Off by default; enable with
+    /// `revoke_disabled_to_ids = true` or SYNC_REVOKE_DISABLED_TO_IDS=true
+    #[serde(default)]
     pub revoke_disabled_to_ids: bool,
 
     /// How far back to look for attributes whose to_ids was turned off, in MISP
@@ -367,7 +368,7 @@ impl Default for SyncConfig {
             concurrent_uploads: default_concurrent_uploads(),
             parallel_conversion: true,
             stream_pages: true,
-            revoke_disabled_to_ids: true,
+            revoke_disabled_to_ids: false,
             to_ids_lookback: default_to_ids_lookback(),
             verbose: false,
             flatten_attributes: true,
@@ -514,8 +515,8 @@ impl Config {
                     .map(|v| v.parse().unwrap_or(true))
                     .unwrap_or(true),
                 revoke_disabled_to_ids: env::var("SYNC_REVOKE_DISABLED_TO_IDS")
-                    .map(|v| v.parse().unwrap_or(true))
-                    .unwrap_or(true),
+                    .map(|v| v.parse().unwrap_or(false))
+                    .unwrap_or(false),
                 to_ids_lookback: env::var("SYNC_TO_IDS_LOOKBACK")
                     .unwrap_or_else(|_| default_to_ids_lookback()),
                 verbose: env::var("SYNC_VERBOSE")
@@ -687,7 +688,7 @@ impl Config {
             config.sync.stream_pages = val.parse().unwrap_or(true);
         }
         if let Ok(val) = env::var("SYNC_REVOKE_DISABLED_TO_IDS") {
-            config.sync.revoke_disabled_to_ids = val.parse().unwrap_or(true);
+            config.sync.revoke_disabled_to_ids = val.parse().unwrap_or(false);
         }
         if let Ok(val) = env::var("SYNC_TO_IDS_LOOKBACK") {
             config.sync.to_ids_lookback = val;
