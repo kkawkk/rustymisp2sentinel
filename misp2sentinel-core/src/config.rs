@@ -106,9 +106,9 @@ pub struct MispFilters {
     #[serde(default)]
     pub to: Option<String>,
 
-    /// Last N time period - events published in the last X time
-    /// Examples: "1d", "7d", "24h", "30m"
-    #[serde(default)]
+    /// Removed: MISP matches `last` against the same field as
+    /// `publish_timestamp`. Kept only to reject old configs that still set it.
+    #[serde(default, skip_serializing)]
     pub last: Option<String>,
 
     /// Event info search - search in event info/description
@@ -471,7 +471,11 @@ impl Config {
         env_opt_string("MISP_FILTER_TIMESTAMP", &mut f.timestamp);
         env_opt_string("MISP_FILTER_FROM", &mut f.from);
         env_opt_string("MISP_FILTER_TO", &mut f.to);
-        env_opt_string("MISP_FILTER_LAST", &mut f.last);
+        if env::var("MISP_FILTER_LAST").is_ok() {
+            return Err(Error::Config(
+                "MISP_FILTER_LAST was removed: use MISP_FILTER_PUBLISH_TIMESTAMP, which MISP matches against the same field".into(),
+            ));
+        }
         env_opt_string("MISP_FILTER_EVENT_INFO", &mut f.event_info);
         if let Ok(val) = env::var("MISP_FILTER_THREAT_LEVEL") {
             let levels: Vec<u8> = val
@@ -651,6 +655,11 @@ impl Config {
         }
         if self.sentinel.workspace_id.is_empty() {
             return Err(Error::Config("Sentinel workspace ID is required".into()));
+        }
+        if self.misp.filters.last.is_some() {
+            return Err(Error::Config(
+                "misp.filters.last was removed: use publish_timestamp, which MISP matches against the same field".into(),
+            ));
         }
         for (name, list) in [
             ("include_types", &self.sync.include_types),
@@ -883,11 +892,22 @@ mod env_tests {
         assert!(parse_custom_filters("").unwrap().is_empty());
     }
 
+    #[test]
+    fn removed_last_filter_is_rejected() {
+        let c: Config = toml::from_str(
+            "[misp]\nurl = \"u\"\napi_key = \"k\"\n[misp.filters]\nlast = \"24h\"\n\
+             [sentinel]\ntenant_id = \"t\"\nclient_id = \"c\"\nclient_secret = \"s\"\nworkspace_id = \"w\"\n[sync]\n",
+        )
+        .unwrap();
+        let err = c.validate().unwrap_err().to_string();
+        assert!(err.contains("publish_timestamp"), "{err}");
+    }
+
     // The only test that touches the process environment, so it cannot race.
     #[test]
     fn env_overrides_file_values() {
         let mut c: Config = toml::from_str(
-            "[misp]\nurl = \"https://file\"\napi_key = \"k\"\n[misp.filters]\nlast = \"7d\"\n\
+            "[misp]\nurl = \"https://file\"\napi_key = \"k\"\n[misp.filters]\npublish_timestamp = \"7d\"\n\
              [sentinel]\ntenant_id = \"t\"\nclient_id = \"c\"\nclient_secret = \"s\"\nworkspace_id = \"w\"\n\
              [sync]\ndays_to_expire = 10\nbatch_size = 50\n\
              [keyvault]\nvault_url = \"https://kv-file\"\n",
@@ -900,7 +920,7 @@ mod env_tests {
             ("SYNC_TYPE_EXPIRATION", "url:365"),
             ("SYNC_BATCH_SIZE", "not-a-number"),
             ("SYNC_REQUESTS_PER_MINUTE", "500"),
-            ("MISP_FILTER_LAST", ""),
+            ("MISP_FILTER_PUBLISH_TIMESTAMP", ""),
             ("MISP_FILTER_CUSTOM", "eventid=42"),
             ("KEYVAULT_MISP_API_KEY_SECRET", "misp-key"),
         ];
@@ -918,7 +938,7 @@ mod env_tests {
         assert_eq!(c.sync.type_expiration.get("url"), Some(&365));
         assert_eq!(c.sync.batch_size, 50, "invalid value keeps the file value");
         assert_eq!(c.sync.requests_per_minute, 100, "clamped to the API limit");
-        assert_eq!(c.misp.filters.last, None, "empty value clears");
+        assert_eq!(c.misp.filters.publish_timestamp, None, "empty value clears");
         assert_eq!(c.misp.filters.custom["eventid"], serde_json::json!(42));
         let kv = c.keyvault.unwrap();
         assert_eq!(kv.vault_url, "https://kv-file");

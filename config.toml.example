@@ -49,8 +49,6 @@ include_event_tags = true
 # Date range filters (YYYY-MM-DD)
 # from = "2024-01-01"
 # to = "2024-12-31"
-# Last N time period (alternative to publish_timestamp)
-# last = "7d"
 # Event info text search
 # event_info = "ransomware"
 # Threat level filter (1=High, 2=Medium, 3=Low, 4=Undefined)

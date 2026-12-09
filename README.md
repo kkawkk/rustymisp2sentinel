@@ -16,6 +16,7 @@ This fork of [lnfernux/rustymisp2sentinel](https://github.com/lnfernux/rustymisp
 | `to_ids` revocation (opt-in) | With `SYNC_REVOKE_DISABLED_TO_IDS=true`, attributes with `to_ids` turned off in the events the sync selects (same MISP filters and time window) are uploaded again as `revoked` indicators with the same ID. This uses the upload API only, with no extra permissions. |
 | Environment always overrides | Every setting can be set by an environment variable, and the variables override a config file (including one given with `--config`). Upstream ignored 15 of them when a file was loaded. `MISP_FILTER_CUSTOM` is new. |
 | Attribute type selection | Send `all` supported MISP attribute types or only a chosen list (`include_types`, `exclude_types`), as a string or array in the config file or as environment variables. Type names are checked at startup. |
+| `last` filter removed | MISP matches `last` against the same field as `publish_timestamp`, so only `publish_timestamp` is kept. A config that still sets `last` or `MISP_FILTER_LAST` stops with an error instead of silently falling back to the default window. |
 | API version | The example config uses the STIX Objects API version `2024-02-01-preview`. |
 | Container image and CI | Distroless non-root image built with `cargo-auditable`, published to GHCR on tags with SBOM and provenance. Release binaries, Trivy scanning, and Dependabot for Cargo, Actions and Docker. |
 
@@ -184,7 +185,6 @@ Control which events are synced using environment variables.
 | `MISP_FILTER_ORGS` | `CIRCL,MISP Project` | Include events from these organizations |
 | `MISP_FILTER_NOT_ORGS` | `Test Org` | Exclude events from these organizations |
 | `MISP_FILTER_PUBLISH_TIMESTAMP` | `7d` or `2024-01-01` | Events published after this time (default: 14d) |
-| `MISP_FILTER_LAST` | `24h` or `7d` | Events from the last N time period |
 | `MISP_FILTER_PUBLISHED` | `true` | Only published events (default: true) |
 | `MISP_FILTER_TO_IDS` | `true` | Only IDS-flagged attributes (default: true) |
 | `MISP_FILTER_THREAT_LEVEL` | `1,2` | Filter by threat level (1=High, 2=Medium, 3=Low) |
@@ -206,8 +206,7 @@ UUID, so anything sent twice by overlapping windows updates the existing indicat
 Because expiry counts from `valid_from`, older indicators do not need to be sent
 again to stay valid.
 
-Use `MISP_FILTER_PUBLISH_TIMESTAMP` (or `MISP_FILTER_LAST`, which MISP also matches
-against the event's `publish_timestamp`) for the window, not `MISP_FILTER_TIMESTAMP`:
+Use `MISP_FILTER_PUBLISH_TIMESTAMP` for the window, not `MISP_FILTER_TIMESTAMP`:
 
 - `publish_timestamp` is set to the local time whenever the event is published on
   this instance. That includes events received through MISP server sync: MISP

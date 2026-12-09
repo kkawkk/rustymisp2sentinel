@@ -488,11 +488,6 @@ impl MispClient {
                 obj.insert("to".to_string(), serde_json::json!(to));
             }
 
-            // Last N days/hours filter (e.g., "7d", "24h", or seconds)
-            if let Some(ref last) = filters.last {
-                obj.insert("last".to_string(), serde_json::json!(last));
-            }
-
             // Event info text search
             if let Some(ref event_info) = filters.event_info {
                 obj.insert("eventinfo".to_string(), serde_json::json!(event_info));

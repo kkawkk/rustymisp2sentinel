@@ -51,7 +51,6 @@ MISP_FILTER_THREAT_LEVEL=1,2
 |----------|--------------|--------|---------|-------------|
 | `publish_timestamp` | `MISP_FILTER_PUBLISH_TIMESTAMP` | `Nd` or `YYYY-MM-DD` | `7d`, `2024-01-01` | Events published after this time (default: `14d`) |
 | `timestamp` | `MISP_FILTER_TIMESTAMP` | `Nd` or `YYYY-MM-DD` | `30d` | Events modified after this time |
-| `last` | `MISP_FILTER_LAST` | `Nh` or `Nd` | `24h`, `7d` | Events from the last N hours/days |
 | `from` | `MISP_FILTER_FROM` | `YYYY-MM-DD` | `2024-01-01` | Events with date >= from |
 | `to` | `MISP_FILTER_TO` | `YYYY-MM-DD` | `2024-12-31` | Events with date <= to |
 
@@ -152,7 +151,7 @@ Get malware indicators from the last 24 hours:
 ```toml
 [misp.filters]
 tags = ["type:malware"]
-last = "24h"
+publish_timestamp = "24h"
 to_ids = true
 ```
 
@@ -226,7 +225,6 @@ include_event_tags = true           # Default: true
 # Time filters (pick one approach)
 publish_timestamp = "14d"           # Default: "14d"
 # timestamp = "7d"                  # Alternative: modification time
-# last = "24h"                      # Alternative: relative time
 # from = "2024-01-01"               # Alternative: date range
 # to = "2024-12-31"
 
@@ -251,7 +249,6 @@ threat_level_id = [1, 2]            # 1=High, 2=Med, 3=Low, 4=Undef
 | `MISP_FILTER_TO_IDS` | bool | `true` | Only IDS-flagged attributes |
 | `MISP_FILTER_PUBLISH_TIMESTAMP` | string | `14d` | Events published after |
 | `MISP_FILTER_TIMESTAMP` | string | — | Events modified after |
-| `MISP_FILTER_LAST` | string | — | Events from last N time |
 | `MISP_FILTER_FROM` | string | — | Events from date (YYYY-MM-DD) |
 | `MISP_FILTER_TO` | string | — | Events until date (YYYY-MM-DD) |
 | `MISP_FILTER_TAGS` | csv | — | Tags to include (OR) |
