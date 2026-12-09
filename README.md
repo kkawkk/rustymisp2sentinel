@@ -197,6 +197,28 @@ is ignored with a warning and the previous setting is kept.
 
 See [docs/FILTERS.md](docs/FILTERS.md) for full configuration options.
 
+### Scheduled incremental runs
+
+To sync continuously, run the tool on a short schedule (for example every 15
+minutes) with a window a few times longer than the interval, for example
+`MISP_FILTER_PUBLISH_TIMESTAMP=1h`. Indicator IDs are derived from the attribute
+UUID, so anything sent twice by overlapping windows updates the existing indicator.
+Because expiry counts from `valid_from`, older indicators do not need to be sent
+again to stay valid.
+
+Use `MISP_FILTER_PUBLISH_TIMESTAMP` (or `MISP_FILTER_LAST`, which MISP also matches
+against the event's `publish_timestamp`) for the window, not `MISP_FILTER_TIMESTAMP`:
+
+- `publish_timestamp` is set to the local time whenever the event is published on
+  this instance. That includes events received through MISP server sync: MISP
+  publishes a pulled event again locally, so it falls inside a short window when it
+  arrives, even if it was published on the remote server long before.
+- `timestamp` is the event's last modification time, and server sync keeps the
+  remote value. Pulled events can be older than the window and would be missed.
+- Editing an attribute (for example its `to_ids` flag) unpublishes the event and
+  does not change `publish_timestamp`. With `published: true` (the default) the
+  change is picked up once the event is published again.
+
 ### Sync settings added in this fork
 
 | Variable | Default | Description |
