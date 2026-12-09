@@ -120,6 +120,41 @@ impl MispClient {
         Ok(all_events)
     }
 
+    /// Fetch one group of pages (`first_page` .. `first_page + concurrent_fetches`)
+    /// concurrently, in page order. Returns the events and whether more pages may
+    /// follow (every page in the group was full).
+    pub async fn fetch_page_group(
+        &self,
+        config: &MispConfig,
+        first_page: u32,
+        concurrent_fetches: usize,
+    ) -> Result<(Vec<MispEvent>, bool)> {
+        let limit = config.page_limit;
+        let n = concurrent_fetches.max(1) as u32;
+        let pages: Vec<Result<Vec<MispEvent>>> = stream::iter(first_page..first_page + n)
+            .map(|p| self.fetch_page(config, p, limit))
+            .buffered(n as usize)
+            .collect()
+            .await;
+
+        let mut events = Vec::new();
+        let mut more = true;
+        for page in pages {
+            let page = page?;
+            if page.len() < limit as usize {
+                more = false;
+            }
+            events.extend(page);
+        }
+        info!(
+            "Fetched pages {}..{}: {} events",
+            first_page,
+            first_page + n - 1,
+            events.len()
+        );
+        Ok((events, more))
+    }
+
     /// Fetch events concurrently with configurable concurrency
     pub async fn fetch_events_concurrent(
         &self,

@@ -207,6 +207,12 @@ pub struct SyncConfig {
     #[serde(default = "default_true")]
     pub parallel_conversion: bool,
 
+    /// Fetch, convert and upload one group of MISP pages at a time (default: true).
+    /// Peak memory then depends on page_limit x concurrent_page_fetches, not on
+    /// the total number of events. Set to false to load everything first.
+    #[serde(default = "default_true")]
+    pub stream_pages: bool,
+
     /// Enable verbose logging
     #[serde(default)]
     pub verbose: bool,
@@ -333,6 +339,7 @@ impl Default for SyncConfig {
             concurrent_page_fetches: default_concurrent_page_fetches(),
             concurrent_uploads: default_concurrent_uploads(),
             parallel_conversion: true,
+            stream_pages: true,
             verbose: false,
             flatten_attributes: true,
             ignore_local_tags: true,
@@ -469,6 +476,9 @@ impl Config {
                     .map(|v| v.parse().unwrap_or(4))
                     .unwrap_or(4),
                 parallel_conversion: env::var("SYNC_PARALLEL_CONVERSION")
+                    .map(|v| v.parse().unwrap_or(true))
+                    .unwrap_or(true),
+                stream_pages: env::var("SYNC_STREAM_PAGES")
                     .map(|v| v.parse().unwrap_or(true))
                     .unwrap_or(true),
                 verbose: env::var("SYNC_VERBOSE")
@@ -632,6 +642,9 @@ impl Config {
         }
         if let Ok(val) = env::var("SYNC_PARALLEL_CONVERSION") {
             config.sync.parallel_conversion = val.parse().unwrap_or(true);
+        }
+        if let Ok(val) = env::var("SYNC_STREAM_PAGES") {
+            config.sync.stream_pages = val.parse().unwrap_or(true);
         }
 
         Ok(config)

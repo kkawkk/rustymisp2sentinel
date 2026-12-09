@@ -103,6 +103,11 @@ concurrent_uploads = 4
 # Can process 1M+ indicators/second on modern hardware
 parallel_conversion = true
 
+# Fetch, convert and upload one group of MISP pages at a time (default: true).
+# Peak memory then depends on page_limit x concurrent_page_fetches instead of the
+# total number of events. Set to false to load all events before uploading.
+stream_pages = true
+
 # Per-type expiration overrides (days)
 # Matches Python days_to_expire_mapping
 # [sync.type_expiration]

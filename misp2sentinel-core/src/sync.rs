@@ -60,6 +60,10 @@ impl Syncer {
 
     /// Run the synchronization process
     pub async fn run(&mut self) -> Result<SyncResult> {
+        if self.config.sync.stream_pages {
+            return self.run_streaming().await;
+        }
+
         let total_start = Instant::now();
         info!("Starting MISP to Sentinel synchronization");
 
@@ -211,6 +215,125 @@ impl Syncer {
             events_processed: events_count,
             indicators_created: upload_stats.total_indicators,
             upload_stats: Some(upload_stats),
+        })
+    }
+
+    /// Fetch, convert and upload one group of MISP pages at a time.
+    ///
+    /// Only the current group's events and indicators are in memory. Patterns
+    /// already sent in this run are remembered as 64-bit hashes, so duplicates
+    /// across pages are still skipped.
+    async fn run_streaming(&mut self) -> Result<SyncResult> {
+        let total_start = Instant::now();
+        info!("Starting MISP to Sentinel synchronization (streaming pages)");
+
+        let group = self.config.sync.concurrent_page_fetches.max(1);
+        let max_events = self.config.misp.max_events.map(|m| m as usize);
+        let dry_run = self.config.sync.dry_run;
+
+        let upload_pb = self.progress.create_upload_progress(0);
+        let batch_pb = self.progress.create_batch_progress(0);
+        let hidden_pb = indicatif::ProgressBar::hidden();
+
+        let mut seen: HashSet<u64> = HashSet::new();
+        let mut totals = UploadStats::default();
+        let mut events_count = 0usize;
+        let mut indicators_count = 0usize;
+        let mut page = 1u32;
+
+        loop {
+            let (mut events, mut more) = self
+                .misp_client
+                .fetch_page_group(&self.config.misp, page, group)
+                .await?;
+            page += group as u32;
+
+            if let Some(max) = max_events {
+                if events_count + events.len() >= max {
+                    events.truncate(max - events_count);
+                    more = false;
+                }
+            }
+            events_count += events.len();
+
+            let converted = if self.config.sync.parallel_conversion {
+                self.convert_events_to_indicators_parallel_with_progress(&events, &hidden_pb)?
+            } else {
+                self.convert_events_to_indicators(&events)?
+            };
+            drop(events);
+
+            let indicators: Vec<StixIndicator> = converted
+                .into_iter()
+                .filter(|i| seen.insert(pattern_hash(&i.pattern)))
+                .collect();
+            indicators_count += indicators.len();
+
+            if !indicators.is_empty() && !dry_run {
+                upload_pb.inc_length(indicators.len() as u64);
+                batch_pb.inc_length(
+                    indicators
+                        .len()
+                        .div_ceil(self.config.sync.batch_size.max(1)) as u64,
+                );
+
+                let sentinel_client = self
+                    .sentinel_client
+                    .as_mut()
+                    .ok_or_else(|| Error::Config("Sentinel client not initialized".into()))?;
+                let stats = sentinel_client
+                    .upload_indicators_concurrent_with_progress(
+                        indicators,
+                        self.config.sync.batch_size,
+                        self.config.sync.requests_per_minute,
+                        self.config.sync.concurrent_uploads,
+                        upload_pb.clone(),
+                        batch_pb.clone(),
+                    )
+                    .await?;
+                totals.total_indicators += stats.total_indicators;
+                totals.successful += stats.successful;
+                totals.failed += stats.failed;
+                totals.requests_made += stats.requests_made;
+            }
+
+            info!(
+                "Processed {} events so far, {} unique indicators",
+                events_count, indicators_count
+            );
+            if !more {
+                break;
+            }
+        }
+        upload_pb.finish_and_clear();
+        batch_pb.finish_and_clear();
+
+        let total_duration = total_start.elapsed();
+        if dry_run {
+            self.progress.print_dry_run_summary(
+                events_count,
+                indicators_count,
+                total_duration.as_secs_f64(),
+            );
+            return Ok(SyncResult {
+                events_processed: events_count,
+                indicators_created: indicators_count,
+                upload_stats: None,
+            });
+        }
+
+        info!("Total sync time: {:.2}s", total_duration.as_secs_f64());
+        self.progress.print_summary(
+            events_count,
+            totals.total_indicators,
+            totals.successful,
+            totals.failed,
+            total_duration.as_secs_f64(),
+        );
+        Ok(SyncResult {
+            events_processed: events_count,
+            indicators_created: totals.total_indicators,
+            upload_stats: Some(totals),
         })
     }
 
@@ -719,4 +842,13 @@ impl SyncResult {
             }
         }
     }
+}
+
+/// 64-bit hash of a STIX pattern, for run-wide de-duplication without keeping
+/// every pattern string in memory.
+fn pattern_hash(pattern: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    pattern.hash(&mut h);
+    h.finish()
 }
