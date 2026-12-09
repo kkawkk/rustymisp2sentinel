@@ -1,0 +1,182 @@
+name: Build and publish image
+
+# Published tags:
+#   1.2.3, 1.2, 1   from a git tag v1.2.3 (plus a GitHub Release with binaries)
+#   latest          the highest released version (never a pre-release, never main)
+#   edge            current main branch, for testing before a release
+# Pull requests are built but not pushed.
+on:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write        # push to ghcr.io
+      id-token: write        # sign build provenance attestation
+      attestations: write
+    outputs:
+      latest: ${{ steps.release.outputs.latest }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # latest / major tags only move forward: a backport like v1.0.5 released
+      # after v1.1.0 gets 1.0.5 and 1.0, but not 1 or latest.
+      - name: Compare with existing releases
+        id: release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          releases=$(git ls-remote --tags --refs origin 'v*' | sed 's#.*refs/tags/##' \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V)
+          major="${TAG%%.*}"
+          highest=$(printf '%s\n' "$releases" | tail -n1)
+          highest_major=$(printf '%s\n' "$releases" | grep -E "^${major}\." | tail -n1)
+          latest=false; is_major=false
+          if [[ "$TAG" != *-* ]]; then
+            [[ "$TAG" == "$highest" ]] && latest=true
+            [[ "$TAG" == "$highest_major" ]] && is_major=true
+          fi
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          echo "major=$is_major" >> "$GITHUB_OUTPUT"
+          echo "$TAG: latest=$latest major=$is_major (highest release: $highest)"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image tags and labels
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          flavor: latest=false
+          tags: |
+            type=edge,branch=main
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}},enable=${{ steps.release.outputs.major == 'true' }}
+            type=raw,value=latest,enable=${{ steps.release.outputs.latest == 'true' }}
+
+      # amd64 only: compiling Rust for arm64 under QEMU takes the better part of
+      # an hour. To add arm64, set up docker/setup-qemu-action and extend platforms.
+      - name: Build and push
+        id: push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          # Nothing to push for pull requests or manual runs on other branches
+          push: ${{ github.event_name != 'pull_request' && steps.meta.outputs.tags != '' }}
+          pull: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Attest build provenance
+        if: github.event_name != 'pull_request' && steps.meta.outputs.tags != ''
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+  # Standalone binaries attached to the GitHub Release
+  binaries:
+    if: startsWith(github.ref, 'refs/tags/v')
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            features: --features vendored-openssl
+            src: misp2sentinel
+            asset: misp2sentinel-cli-linux-x64-static
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            features: ''
+            src: misp2sentinel
+            asset: misp2sentinel-cli-linux-x64
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            features: ''
+            src: misp2sentinel.exe
+            asset: misp2sentinel-cli-windows-x64.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Install musl-tools
+        if: contains(matrix.target, 'musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Build
+        shell: bash
+        run: |
+          cargo build --release --locked --target ${{ matrix.target }} -p misp2sentinel-cli ${{ matrix.features }}
+          mkdir -p dist
+          cp "target/${{ matrix.target }}/release/${{ matrix.src }}" "dist/${{ matrix.asset }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}
+
+  # A git tag v1.2.3 also creates a GitHub Release (after the image is pushed)
+  release:
+    needs: [build, binaries]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write        # create the release
+    steps:
+      - name: Download binaries
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          LATEST: ${{ needs.build.outputs.latest }}
+        run: |
+          VERSION="${TAG#v}"
+          extra=()
+          [[ "$TAG" == *-* ]] && extra+=(--prerelease)
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$TAG" --generate-notes --latest="${LATEST:-false}" "${extra[@]}" \
+            --notes "Image: \`ghcr.io/${GITHUB_REPOSITORY,,}:${VERSION}\`" \
+            dist/*
