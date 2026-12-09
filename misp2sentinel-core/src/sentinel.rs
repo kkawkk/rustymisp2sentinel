@@ -25,6 +25,8 @@ pub struct SentinelClient {
     client: Client,
     config: SentinelConfig,
     access_token: Option<AccessToken>,
+    /// Shared across upload calls, so pacing and 429 pauses carry over between calls.
+    gate: Option<Arc<RateGate>>,
 }
 
 /// OAuth2 access token with expiration
@@ -47,6 +49,13 @@ struct TokenResponse {
 struct UploadRequest {
     sourcesystem: String,
     stixobjects: Vec<StixIndicator>,
+}
+
+/// Upload request body that borrows its indicators (lets a batch be re-sent)
+#[derive(Debug, Serialize)]
+struct UploadRequestRef<'a> {
+    sourcesystem: &'a str,
+    stixobjects: &'a [StixIndicator],
 }
 
 /// Upload request body for mixed STIX objects
@@ -98,6 +107,7 @@ impl SentinelClient {
             client,
             config,
             access_token: None,
+            gate: None,
         })
     }
 
@@ -295,7 +305,10 @@ impl SentinelClient {
 
         // Rate limiter: minimum interval between requests
         let request_interval = Duration::from_millis(60_000 / requests_per_minute as u64);
-        let last_request_time = Arc::new(Mutex::new(Instant::now() - request_interval));
+        let gate = Arc::clone(
+            self.gate
+                .get_or_insert_with(|| Arc::new(RateGate::new(request_interval))),
+        );
 
         // Clone necessary data for async tasks
         let client = self.client.clone();
@@ -316,29 +329,27 @@ impl SentinelClient {
                 let token = token.clone();
                 let stats = Arc::clone(&stats);
                 let semaphore = Arc::clone(&semaphore);
-                let last_request_time = Arc::clone(&last_request_time);
+                let gate = Arc::clone(&gate);
                 let batch_len = batch.len();
 
                 async move {
                     // Acquire semaphore permit
                     let _permit = semaphore.acquire().await.unwrap();
 
-                    // Rate limiting
-                    {
-                        let mut last_time = last_request_time.lock().await;
-                        let elapsed = last_time.elapsed();
-                        if elapsed < request_interval {
-                            sleep(request_interval - elapsed).await;
-                        }
-                        *last_time = Instant::now();
-                    }
-
                     // Upload the batch
-                    let result = upload_batch_standalone(&client, &config, &token, batch).await;
+                    let (result, attempts) = upload_batch_with_retry(
+                        &client,
+                        &config,
+                        &token,
+                        &batch,
+                        &gate,
+                        batch_num + 1,
+                    )
+                    .await;
 
                     // Update stats
                     let mut stats_guard = stats.lock().await;
-                    stats_guard.requests_made += 1;
+                    stats_guard.requests_made += attempts;
 
                     match result {
                         Ok(response) => {
@@ -437,7 +448,10 @@ impl SentinelClient {
 
         // Rate limiter: minimum interval between requests
         let request_interval = Duration::from_millis(60_000 / requests_per_minute as u64);
-        let last_request_time = Arc::new(Mutex::new(Instant::now() - request_interval));
+        let gate = Arc::clone(
+            self.gate
+                .get_or_insert_with(|| Arc::new(RateGate::new(request_interval))),
+        );
 
         // Clone necessary data for async tasks
         let client = self.client.clone();
@@ -458,7 +472,7 @@ impl SentinelClient {
                 let token = token.clone();
                 let stats = Arc::clone(&stats);
                 let semaphore = Arc::clone(&semaphore);
-                let last_request_time = Arc::clone(&last_request_time);
+                let gate = Arc::clone(&gate);
                 let indicators_uploaded = Arc::clone(&indicators_uploaded);
                 let batches_completed = Arc::clone(&batches_completed);
                 let indicator_progress = indicator_progress.clone();
@@ -469,26 +483,24 @@ impl SentinelClient {
                     // Acquire semaphore permit
                     let _permit = semaphore.acquire().await.unwrap();
 
-                    // Rate limiting
-                    {
-                        let mut last_time = last_request_time.lock().await;
-                        let elapsed = last_time.elapsed();
-                        if elapsed < request_interval {
-                            sleep(request_interval - elapsed).await;
-                        }
-                        *last_time = Instant::now();
-                    }
-
                     let batch_start = Instant::now();
 
                     // Upload the batch
-                    let result = upload_batch_standalone(&client, &config, &token, batch).await;
+                    let (result, attempts) = upload_batch_with_retry(
+                        &client,
+                        &config,
+                        &token,
+                        &batch,
+                        &gate,
+                        batch_num + 1,
+                    )
+                    .await;
 
                     let batch_duration = batch_start.elapsed();
 
                     // Update stats and progress
                     let mut stats_guard = stats.lock().await;
-                    stats_guard.requests_made += 1;
+                    stats_guard.requests_made += attempts;
 
                     match result {
                         Ok(response) => {
@@ -779,7 +791,7 @@ async fn upload_batch_standalone(
     client: &Client,
     config: &SentinelConfig,
     token: &str,
-    indicators: Vec<StixIndicator>,
+    indicators: &[StixIndicator],
 ) -> Result<UploadResponse> {
     let url = format!(
         "https://api.ti.sentinel.azure.com/workspaces/{}/threat-intelligence-stix-objects:upload?api-version={}",
@@ -787,8 +799,8 @@ async fn upload_batch_standalone(
         config.api_version
     );
 
-    let request_body = UploadRequest {
-        sourcesystem: config.source_system.clone(),
+    let request_body = UploadRequestRef {
+        sourcesystem: &config.source_system,
         stixobjects: indicators,
     };
 
@@ -804,8 +816,16 @@ async fn upload_batch_standalone(
     let status = response.status();
 
     if status.as_u16() == 429 {
+        // Prefer the Retry-After header; fall back to "Try again in N seconds" in the body.
+        let header_secs = response
+            .headers()
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<u64>().ok());
         let text = response.text().await.unwrap_or_default();
-        let retry_after = extract_retry_after(&text).unwrap_or(60);
+        let retry_after = header_secs
+            .or_else(|| extract_retry_after(&text))
+            .unwrap_or(60);
         return Err(Error::RateLimit(retry_after));
     }
 
@@ -902,6 +922,91 @@ fn into_batches(indicators: Vec<StixIndicator>, batch_size: usize) -> Vec<Vec<St
     batches
 }
 
+/// Most 429 retries per batch before it is counted as failed.
+const MAX_RATE_LIMIT_RETRIES: usize = 10;
+
+/// Request pacing shared by all concurrent upload tasks: requests start at
+/// least `interval` apart, and after a 429 every task waits until the API's
+/// retry time has passed, so the other tasks do not keep hitting the limit.
+struct RateGate {
+    interval: Duration,
+    state: Mutex<RateGateState>,
+}
+
+struct RateGateState {
+    next_slot: Instant,
+    paused_until: Instant,
+}
+
+impl RateGate {
+    fn new(interval: Duration) -> Self {
+        let now = Instant::now();
+        Self {
+            interval,
+            state: Mutex::new(RateGateState {
+                next_slot: now,
+                paused_until: now,
+            }),
+        }
+    }
+
+    /// Wait for this task's turn to send a request.
+    async fn wait(&self) {
+        loop {
+            let wait_for = {
+                let mut st = self.state.lock().await;
+                let now = Instant::now();
+                let start = st.next_slot.max(st.paused_until);
+                if start <= now {
+                    st.next_slot = now + self.interval;
+                    return;
+                }
+                start - now
+            };
+            sleep(wait_for).await;
+        }
+    }
+
+    /// Hold back every task for `delay` from now.
+    async fn pause(&self, delay: Duration) {
+        let mut st = self.state.lock().await;
+        let until = Instant::now() + delay;
+        if until > st.paused_until {
+            st.paused_until = until;
+        }
+    }
+}
+
+/// Upload one batch, re-sending it after a 429 once the API's retry time has
+/// passed. Returns the final result and the number of requests made.
+async fn upload_batch_with_retry(
+    client: &Client,
+    config: &SentinelConfig,
+    token: &str,
+    batch: &[StixIndicator],
+    gate: &RateGate,
+    batch_no: usize,
+) -> (Result<UploadResponse>, usize) {
+    let mut attempts = 0;
+    loop {
+        gate.wait().await;
+        attempts += 1;
+        match upload_batch_standalone(client, config, token, batch).await {
+            Err(Error::RateLimit(secs)) if attempts <= MAX_RATE_LIMIT_RETRIES => {
+                warn!(
+                    "Batch {}: rate limited (429), retrying in {}s (retry {}/{})",
+                    batch_no,
+                    secs + 1,
+                    attempts,
+                    MAX_RATE_LIMIT_RETRIES
+                );
+                gate.pause(Duration::from_secs(secs + 1)).await;
+            }
+            other => return (other, attempts),
+        }
+    }
+}
+
 #[cfg(test)]
 mod batch_tests {
     use super::*;
@@ -923,5 +1028,23 @@ mod batch_tests {
         );
         assert!(batches[2][49].pattern.contains("10.0.0.249"));
         assert!(into_batches(Vec::new(), 100).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod gate_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn gate_spaces_requests_and_honours_pause() {
+        let gate = RateGate::new(Duration::from_millis(50));
+        let t0 = Instant::now();
+        gate.wait().await;
+        gate.wait().await;
+        assert!(t0.elapsed() >= Duration::from_millis(50));
+        gate.pause(Duration::from_millis(200)).await;
+        let t1 = Instant::now();
+        gate.wait().await;
+        assert!(t1.elapsed() >= Duration::from_millis(190));
     }
 }
