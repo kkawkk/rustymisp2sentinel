@@ -19,7 +19,7 @@ This fork of [lnfernux/rustymisp2sentinel](https://github.com/lnfernux/rustymisp
 | `last` filter removed | MISP matches `last` against the same field as `publish_timestamp`, so only `publish_timestamp` is kept. A config that still sets `last` or `MISP_FILTER_LAST` stops with an error instead of silently falling back to the default window. |
 | Key Vault without the Azure SDK | Secrets are read with plain HTTPS calls, using the app registration, managed identity (Container Apps, App Service, VMs) or the Azure CLI. Upstream only supported Azure CLI / azd logins, which do not exist in a container. Dropping the SDK removes OpenSSL and 48 crates. |
 | API version | The example config uses the STIX Objects API version `2024-02-01-preview`. |
-| Container image and CI | Distroless non-root image built with `cargo-auditable`, published to GHCR on tags with SBOM and provenance. Release binaries, Trivy scanning, and Dependabot for Cargo, Actions and Docker. |
+| Container image and CI | Static distroless non-root image built with `cargo-auditable`, published to GHCR on tags with SBOM and provenance. Release binaries, Trivy scanning, and Dependabot for Cargo, Actions and Docker. |
 
 ## Prerequisites
 
@@ -131,7 +131,9 @@ docker run --rm \
   ghcr.io/<owner>/rustymisp2sentinel:latest
 ```
 
-The image is distroless, runs as a non-root user and has no shell. Configure it with
+The image is `distroless/static` with a statically linked (musl) binary: no libc,
+no OpenSSL, no shell, and it runs as a non-root user. If MISP uses a certificate from a
+private CA, mount the CA bundle and point `SSL_CERT_FILE` at it. Configure it with
 the environment variables below, or mount a `config.toml` and set `CONFIG_PATH`.
 Environment variables always override the file, so a shared base config can be
 mounted and adjusted per deployment.

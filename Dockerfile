@@ -7,17 +7,24 @@ FROM rust:1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99
 # such as Trivy can report vulnerable crates, not only OS packages.
 RUN cargo install cargo-auditable@0.7.8 --locked
 
+# Static musl build: the binary needs no libc at runtime, so it runs on
+# distroless/static. musl-tools provides the C compiler for aws-lc-sys.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends musl-tools \
+ && rm -rf /var/lib/apt/lists/* \
+ && rustup target add x86_64-unknown-linux-musl
+
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY misp2sentinel-core misp2sentinel-core
 COPY misp2sentinel-cli misp2sentinel-cli
-RUN cargo auditable build --release --locked -p misp2sentinel-cli
+RUN cargo auditable build --release --locked --target x86_64-unknown-linux-musl -p misp2sentinel-cli
 
-# distroless cc: glibc, libgcc and CA certificates, no shell or package manager.
-# TLS is rustls, compiled into the binary; the image's OpenSSL is not used.
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
+# distroless static: CA certificates, tzdata and a nonroot user; no libc,
+# no shell, no package manager. TLS is rustls, compiled into the binary.
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 
-COPY --from=build /src/target/release/misp2sentinel /usr/local/bin/misp2sentinel
+COPY --from=build /src/target/x86_64-unknown-linux-musl/release/misp2sentinel /usr/local/bin/misp2sentinel
 
 # Configure with environment variables (see README), or mount a config.toml
 # and set CONFIG_PATH. LOG_JSON=true gives one JSON object per log line.
