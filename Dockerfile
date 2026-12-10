@@ -1,7 +1,7 @@
 # Base images are pinned by digest so Dependabot opens a PR whenever one is rebuilt
 # (e.g. Debian security fixes); merging it updates :edge, the next release ships it.
 
-FROM rust:1-slim-bookworm@sha256:e7e97f5b70b6b2ddad4aa07a235d2cf56863618ea254483aebf9e93fbac6f3bc AS build
+FROM rust:1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS build
 
 # cargo-auditable embeds the dependency list in the binary, so image scanners
 # such as Trivy can report vulnerable crates, not only OS packages.
@@ -15,7 +15,7 @@ RUN cargo auditable build --release --locked -p misp2sentinel-cli
 
 # distroless cc: glibc, libgcc and CA certificates, no shell or package manager.
 # TLS is rustls, compiled into the binary; the image's OpenSSL is not used.
-FROM gcr.io/distroless/cc-debian12:nonroot@sha256:9dac0a79194e45a7da0158a9c6da57b217585af0786db3845d1f0ec1a0dd182f
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd
 
 COPY --from=build /src/target/release/misp2sentinel /usr/local/bin/misp2sentinel
 
