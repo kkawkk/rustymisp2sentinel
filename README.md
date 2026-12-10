@@ -192,6 +192,11 @@ Control which events are synced using environment variables.
 | `MISP_FILTER_TO_IDS` | `true` | Only IDS-flagged attributes (default: true) |
 | `MISP_FILTER_THREAT_LEVEL` | `1,2` | Filter by threat level (1=High, 2=Medium, 3=Low) |
 | `MISP_FILTER_EVENT_INFO` | `phishing` | Search in event description |
+| `MISP_FILTER_TIMESTAMP` | `1d` | Events modified after this time (prefer `MISP_FILTER_PUBLISH_TIMESTAMP`, see below) |
+| `MISP_FILTER_FROM` | `2024-01-01` | Events whose date is on or after this day (`YYYY-MM-DD`) |
+| `MISP_FILTER_TO` | `2024-12-31` | Events whose date is on or before this day (`YYYY-MM-DD`) |
+| `MISP_FILTER_ENFORCE_WARNINGLIST` | `true` | Let MISP drop attributes that match a warninglist (default: false) |
+| `MISP_FILTER_INCLUDE_EVENT_TAGS` | `false` | Include event tags in the MISP response (default: true) |
 | `MISP_FILTER_CUSTOM` | `eventid=42,category=Network activity` or `{"category": ["Network activity", "Payload delivery"]}` | Extra MISP `restSearch` parameters, as `key=value` pairs or a JSON object (use JSON for lists) |
 
 An empty value clears an optional filter: for example `MISP_FILTER_PUBLISH_TIMESTAMP=`
@@ -307,6 +312,28 @@ days_to_expire_start = "valid_from"
 | `SYNC_DAYS_TO_EXPIRE_START` | `valid_from` | Count the lifetime from `valid_from`, or from the run date with `current_date` |
 | `SYNC_REQUESTS_PER_MINUTE` | `100` | Client-side upload rate; 429 responses are retried either way |
 | `SYNC_REVOKE_DISABLED_TO_IDS` | `false` | Set to `true` to revoke indicators whose `to_ids` was turned off, in the events selected by the MISP filters |
+
+### Runtime and other settings
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `CONFIG_PATH` | none | Path to a `config.toml`; environment variables still override it |
+| `SYNC_DRY_RUN` | `false` | Fetch and convert, but upload nothing |
+| `LOG_JSON` | `false` | Write logs as JSON lines |
+| `VERBOSE` | `false` | Debug-level logging (`RUST_LOG` also works) |
+| `MISP_PAGE_LIMIT` | `100` | Events per MISP page. With `SYNC_STREAM_PAGES`, peak memory scales with this times `SYNC_CONCURRENT_PAGE_FETCHES` |
+| `MISP_MAX_EVENTS` | unlimited | Stop after this many events (for testing) |
+| `SENTINEL_SOURCE_SYSTEM` | `MISP` | Source system name set on uploaded indicators |
+| `SENTINEL_API_VERSION` | `2024-02-01-preview` | STIX Objects upload API version |
+| `SYNC_BATCH_SIZE` | `100` | Indicators per upload request (capped at 100, the API limit) |
+| `SYNC_CONCURRENT_PAGE_FETCHES` | `4` | MISP pages fetched in parallel |
+| `SYNC_CONCURRENT_UPLOADS` | `4` | Upload requests in flight at once; the total rate stays within `SYNC_REQUESTS_PER_MINUTE` |
+| `SYNC_PARALLEL_CONVERSION` | `true` | Convert events to STIX on all CPU cores |
+| `SYNC_DEFAULT_CONFIDENCE` | `50` | Confidence (0-100) set on uploaded indicators |
+
+These are accepted for compatibility but currently have no effect:
+`SYNC_VERBOSE`, `SYNC_FLATTEN_ATTRIBUTES`, `SYNC_IGNORE_LOCAL_TAGS`,
+`SYNC_WRITE_PARSED_INDICATORS` and `SYNC_WRITE_PARSED_EVENT_IDS`.
 
 ## Performance & Benchmarks
 
