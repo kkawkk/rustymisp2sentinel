@@ -14,7 +14,8 @@ Filters are applied server-side during the MISP API request, ensuring efficient 
 
 Without any custom filters, MISP2Sentinel:
 - Fetches **published events only**
-- From the **last 14 days** (`publish_timestamp = "14d"`)
+- Requires a **time window**: there is no default, so set `publish_timestamp`
+  (recommended), `timestamp` or `from`, or the run stops with an error
 - With **IDS-flagged attributes only** (`to_ids = true`)
 - Processes **all organizations and tags**
 
@@ -49,7 +50,7 @@ MISP_FILTER_THREAT_LEVEL=1,2
 
 | TOML Key | Env Variable | Format | Example | Description |
 |----------|--------------|--------|---------|-------------|
-| `publish_timestamp` | `MISP_FILTER_PUBLISH_TIMESTAMP` | `Nd` or `YYYY-MM-DD` | `7d`, `2024-01-01` | Events published after this time (default: `14d`) |
+| `publish_timestamp` | `MISP_FILTER_PUBLISH_TIMESTAMP` | `Nd` or `YYYY-MM-DD` | `7d`, `2024-01-01` | Events published after this time (no default; a time window is required) |
 | `timestamp` | `MISP_FILTER_TIMESTAMP` | `Nd` or `YYYY-MM-DD` | `30d` | Events modified after this time |
 | `from` | `MISP_FILTER_FROM` | `YYYY-MM-DD` | `2024-01-01` | Events with date >= from |
 | `to` | `MISP_FILTER_TO` | `YYYY-MM-DD` | `2024-12-31` | Events with date <= to |
@@ -222,8 +223,8 @@ to_ids = true                       # Default: true
 enforce_warninglist = false         # Default: false
 include_event_tags = true           # Default: true
 
-# Time filters (pick one approach)
-publish_timestamp = "14d"           # Default: "14d"
+# Time filters (one is required; filters that are set all apply)
+publish_timestamp = "14d"           # No default
 # timestamp = "7d"                  # Alternative: modification time
 # from = "2024-01-01"               # Alternative: date range
 # to = "2024-12-31"
@@ -247,7 +248,7 @@ threat_level_id = [1, 2]            # 1=High, 2=Med, 3=Low, 4=Undef
 |----------|------|---------|-------------|
 | `MISP_FILTER_PUBLISHED` | bool | `true` | Only published events |
 | `MISP_FILTER_TO_IDS` | bool | `true` | Only IDS-flagged attributes |
-| `MISP_FILTER_PUBLISH_TIMESTAMP` | string | `14d` | Events published after |
+| `MISP_FILTER_PUBLISH_TIMESTAMP` | string | — | Events published after |
 | `MISP_FILTER_TIMESTAMP` | string | — | Events modified after |
 | `MISP_FILTER_FROM` | string | — | Events from date (YYYY-MM-DD) |
 | `MISP_FILTER_TO` | string | — | Events until date (YYYY-MM-DD) |

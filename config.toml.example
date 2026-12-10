@@ -28,12 +28,17 @@ page_retries = 3
 published = true
 # Only attributes flagged for IDS (default: true)
 to_ids = true
-# Publish timestamp filter - events published AFTER this time (default: "14d")
+# Time window (required, no default): set publish_timestamp, timestamp or from.
+# Filters that are set combine: an event must match all of them.
+# Publish timestamp filter - events published AFTER this time
 # Formats: "14d", "30d", "90d", "2024-01-01", Unix timestamp
 publish_timestamp = "14d"
-# Event modification timestamp filter (default: none)
+# Event modification timestamp filter
 # Unlike publish_timestamp, this filters by last modification time
 # timestamp = "7d"
+# Event date range (the event's editable date field, YYYY-MM-DD)
+# from = "2024-01-01"
+# to = "2024-12-31"
 # Enforce warninglist on MISP side (default: false)
 enforce_warninglist = false
 # Include event tags in API response (default: true)

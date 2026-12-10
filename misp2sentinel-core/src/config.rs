@@ -89,8 +89,8 @@ pub struct MispFilters {
 
     /// Publish timestamp filter - events published AFTER this time
     /// Formats: "14d", "30d", "90d", "2024-01-01", Unix timestamp
-    /// Default: "14d" (matches Python misp2sentinel)
-    #[serde(default = "default_publish_timestamp")]
+    /// No default: one of publish_timestamp, timestamp or from must be set
+    #[serde(default)]
     pub publish_timestamp: Option<String>,
 
     /// Event timestamp filter - events modified AFTER this time
@@ -313,9 +313,6 @@ fn default_concurrent_page_fetches() -> usize {
 fn default_concurrent_uploads() -> usize {
     4
 }
-fn default_publish_timestamp() -> Option<String> {
-    Some("14d".to_string())
-} // Match Python default
 
 #[allow(clippy::derivable_impls)] // Explicit impl is clearer for nested structs
 impl Default for Config {
@@ -343,6 +340,34 @@ impl Default for MispConfig {
     }
 }
 
+impl MispFilters {
+    /// Treat an empty string in the config file like an unset value, as an
+    /// empty environment variable already is.
+    pub fn clear_empty(&mut self) {
+        for v in [
+            &mut self.publish_timestamp,
+            &mut self.timestamp,
+            &mut self.from,
+            &mut self.to,
+            &mut self.event_info,
+        ] {
+            if v.as_deref().is_some_and(|s| s.trim().is_empty()) {
+                *v = None;
+            }
+        }
+    }
+
+    /// Whether a lower time bound is set, directly or in `custom`.
+    pub fn has_time_window(&self) -> bool {
+        self.publish_timestamp.is_some()
+            || self.timestamp.is_some()
+            || self.from.is_some()
+            || ["publish_timestamp", "timestamp", "from"]
+                .iter()
+                .any(|k| self.custom.contains_key(*k))
+    }
+}
+
 /// Same values as an empty `[misp.filters]` section in the config file
 impl Default for MispFilters {
     fn default() -> Self {
@@ -352,7 +377,7 @@ impl Default for MispFilters {
             not_tags: Vec::new(),
             orgs: Vec::new(),
             not_orgs: Vec::new(),
-            publish_timestamp: default_publish_timestamp(),
+            publish_timestamp: None,
             timestamp: None,
             from: None,
             to: None,
@@ -562,6 +587,7 @@ impl Config {
         // per minute, whatever the source of the setting.
         s.batch_size = s.batch_size.min(100);
         s.requests_per_minute = s.requests_per_minute.min(100);
+        self.misp.filters.clear_empty();
 
         // Key Vault
         if let Ok(url) = env::var("AZURE_KEYVAULT_URL") {
@@ -660,6 +686,13 @@ impl Config {
         if self.misp.filters.last.is_some() {
             return Err(Error::Config(
                 "misp.filters.last was removed: use publish_timestamp, which MISP matches against the same field".into(),
+            ));
+        }
+        if !self.misp.filters.has_time_window() {
+            return Err(Error::Config(
+                "No MISP time window: set publish_timestamp (MISP_FILTER_PUBLISH_TIMESTAMP, \
+                 recommended), timestamp (MISP_FILTER_TIMESTAMP) or from (MISP_FILTER_FROM)"
+                    .into(),
             ));
         }
         for (name, list) in [
@@ -931,6 +964,7 @@ mod type_filter_tests {
         c.sentinel.client_id = "c".into();
         c.sentinel.client_secret = "s".into();
         c.sentinel.workspace_id = "w".into();
+        c.misp.filters.publish_timestamp = Some("1h".into());
         c.sync.include_types = vec!["ip-dst".into(), "sha256".into()];
         assert!(c.validate().is_ok());
         c.sync.include_types = vec!["ipv4-addr".into()];
@@ -990,6 +1024,7 @@ mod env_tests {
     fn type_expiration_keys_checked_from_toml() {
         let mut c: Config = toml::from_str(
             "[misp]\nurl = \"u\"\napi_key = \"k\"\n\
+             [misp.filters]\npublish_timestamp = \"1h\"\n\
              [sentinel]\ntenant_id = \"t\"\nclient_id = \"c\"\nclient_secret = \"s\"\nworkspace_id = \"w\"\n\
              [sync.type_expiration]\n\"ipv4-addr\" = 180\n",
         )
@@ -1009,6 +1044,36 @@ mod env_tests {
         .unwrap();
         let err = c.validate().unwrap_err().to_string();
         assert!(err.contains("publish_timestamp"), "{err}");
+    }
+
+    #[test]
+    fn time_window_is_required() {
+        let base = "[misp]\nurl = \"u\"\napi_key = \"k\"\n\
+             [sentinel]\ntenant_id = \"t\"\nclient_id = \"c\"\nclient_secret = \"s\"\nworkspace_id = \"w\"\n[sync]\n";
+        let load = |filters: &str| {
+            let mut c: Config =
+                toml::from_str(&format!("{base}[misp.filters]\n{filters}")).unwrap();
+            c.misp.filters.clear_empty();
+            c.validate()
+        };
+        let err = load("").unwrap_err().to_string();
+        assert!(err.contains("MISP_FILTER_PUBLISH_TIMESTAMP"), "{err}");
+        assert!(
+            load("publish_timestamp = \"\"").is_err(),
+            "empty value is unset"
+        );
+        assert!(
+            load("to = \"2024-12-31\"").is_err(),
+            "to alone has no lower bound"
+        );
+        for ok in [
+            "publish_timestamp = \"1h\"",
+            "timestamp = \"1d\"",
+            "from = \"2024-01-01\"",
+            "custom = { timestamp = \"1d\" }",
+        ] {
+            assert!(load(ok).is_ok(), "{ok} was rejected");
+        }
     }
 
     // The only test that touches the process environment, so it cannot race.

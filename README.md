@@ -16,6 +16,7 @@ This fork of [lnfernux/rustymisp2sentinel](https://github.com/lnfernux/rustymisp
 | `to_ids` revocation (opt-in) | With `SYNC_REVOKE_DISABLED_TO_IDS=true`, attributes with `to_ids` turned off in the events the sync selects (same MISP filters and time window) are uploaded again as `revoked` indicators with the same ID. This uses the upload API only, with no extra permissions. |
 | Environment always overrides | Every setting can be set by an environment variable, and the variables override a config file (including one given with `--config`). Upstream ignored 15 of them when a file was loaded. `MISP_FILTER_CUSTOM` is new. |
 | Attribute type selection | Send `all` supported MISP attribute types or only a chosen list (`include_types`, `exclude_types`), as a string or array in the config file or as environment variables. Type names are checked at startup. |
+| Time window required | There is no default window (upstream used `publish_timestamp = 14d`). Set `publish_timestamp`, `timestamp` or `from`, or the run stops with an error. An empty value in the config file counts as unset, like an empty environment variable. |
 | `last` filter removed | MISP matches `last` against the same field as `publish_timestamp`, so only `publish_timestamp` is kept. A config that still sets `last` or `MISP_FILTER_LAST` stops with an error instead of silently falling back to the default window. |
 | Key Vault without the Azure SDK | Secrets are read with plain HTTPS calls, using the app registration, managed identity (Container Apps, App Service, VMs) or the Azure CLI. Upstream only supported Azure CLI / azd logins, which do not exist in a container. Dropping the SDK removes OpenSSL and 48 crates. |
 | API version | The example config uses the STIX Objects API version `2024-02-01-preview`. |
@@ -174,10 +175,14 @@ Tags: `1.2.3`, `1.2`, `1` and `latest` follow releases, `edge` follows `main`.
 
 Control which events are synced using environment variables.
 
-**Built-in defaults** (no configuration required, but can be changed in config.toml or via env):
+**Built-in defaults** (can be changed in config.toml or via env):
 - `published: true` - Only syncs published events
-- `publish_timestamp: 14d` - Only events published in last 14 days  
 - `to_ids: true` - Only IDS-flagged attributes
+
+**Time window (required):** set at least one of `MISP_FILTER_PUBLISH_TIMESTAMP`
+(recommended), `MISP_FILTER_TIMESTAMP` or `MISP_FILTER_FROM`; there is no default.
+All filters that are set are sent together and an event must match every one, so
+setting a second time filter narrows the result rather than replacing the first.
 
 **Optional overrides:**
 
@@ -187,20 +192,19 @@ Control which events are synced using environment variables.
 | `MISP_FILTER_NOT_TAGS` | `tlp:red,false-positive` | Exclude events with these tags |
 | `MISP_FILTER_ORGS` | `CIRCL,MISP Project` | Include events from these organizations |
 | `MISP_FILTER_NOT_ORGS` | `Test Org` | Exclude events from these organizations |
-| `MISP_FILTER_PUBLISH_TIMESTAMP` | `7d` or `2024-01-01` | Events published after this time (default: 14d) |
+| `MISP_FILTER_PUBLISH_TIMESTAMP` | `7d` or `2024-01-01` | Events published on this instance after this time |
 | `MISP_FILTER_PUBLISHED` | `true` | Only published events (default: true) |
 | `MISP_FILTER_TO_IDS` | `true` | Only IDS-flagged attributes (default: true) |
 | `MISP_FILTER_THREAT_LEVEL` | `1,2` | Filter by threat level (1=High, 2=Medium, 3=Low) |
 | `MISP_FILTER_EVENT_INFO` | `phishing` | Search in event description |
 | `MISP_FILTER_TIMESTAMP` | `1d` | Events modified after this time (prefer `MISP_FILTER_PUBLISH_TIMESTAMP`, see below) |
-| `MISP_FILTER_FROM` | `2024-01-01` | Events whose date is on or after this day (`YYYY-MM-DD`) |
-| `MISP_FILTER_TO` | `2024-12-31` | Events whose date is on or before this day (`YYYY-MM-DD`) |
+| `MISP_FILTER_FROM` | `2024-01-01` | Events whose `date` field (an editable day, set to the creation day by default) is on or after this day |
+| `MISP_FILTER_TO` | `2024-12-31` | Events whose `date` field is on or before this day; does not count as a time window on its own |
 | `MISP_FILTER_ENFORCE_WARNINGLIST` | `true` | Let MISP drop attributes that match a warninglist (default: false) |
 | `MISP_FILTER_INCLUDE_EVENT_TAGS` | `false` | Include event tags in the MISP response (default: true) |
 | `MISP_FILTER_CUSTOM` | `eventid=42,category=Network activity` or `{"category": ["Network activity", "Payload delivery"]}` | Extra MISP `restSearch` parameters, as `key=value` pairs or a JSON object (use JSON for lists) |
 
-An empty value clears an optional filter: for example `MISP_FILTER_PUBLISH_TIMESTAMP=`
-removes the default 14-day window. An invalid value stops the run with an error
+An empty value clears an optional filter. An invalid value stops the run with an error
 before anything is fetched: a number that is not a whole number
 (`SYNC_BATCH_SIZE=abc`), a boolean other than `true`/`false` (`SYNC_DRY_RUN=yes`),
 a threat level outside 1-4, a `days_to_expire_start` other than `valid_from` or
