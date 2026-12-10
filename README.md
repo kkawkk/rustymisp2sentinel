@@ -17,6 +17,7 @@ This fork of [lnfernux/rustymisp2sentinel](https://github.com/lnfernux/rustymisp
 | Environment always overrides | Every setting can be set by an environment variable, and the variables override a config file (including one given with `--config`). Upstream ignored 15 of them when a file was loaded. `MISP_FILTER_CUSTOM` is new. |
 | Attribute type selection | Send `all` supported MISP attribute types or only a chosen list (`include_types`, `exclude_types`), as a string or array in the config file or as environment variables. Type names are checked at startup. |
 | Time window required | There is no default window (upstream used `publish_timestamp = 14d`). Set `publish_timestamp`, `timestamp` or `from`, or the run stops with an error. An empty value in the config file counts as unset, like an empty environment variable. |
+| Oldest events first | MISP is asked for events in ascending order of the window field (`publish_timestamp asc, id asc`, or `timestamp asc, id asc`; `id asc` for a `from` window). A run that stops early then leaves the newest events unsent, which are the ones the next run's window still covers, and paging is stable. An `order` key in `MISP_FILTER_CUSTOM` replaces the default. |
 | `last` filter removed | MISP matches `last` against the same field as `publish_timestamp`, so only `publish_timestamp` is kept. A config that still sets `last` or `MISP_FILTER_LAST` stops with an error instead of silently falling back to the default window. |
 | Key Vault without the Azure SDK | Secrets are read with plain HTTPS calls, using the app registration, managed identity (Container Apps, App Service, VMs) or the Azure CLI. Upstream only supported Azure CLI / azd logins, which do not exist in a container. Dropping the SDK removes OpenSSL and 48 crates. |
 | API version | The example config uses the STIX Objects API version `2024-02-01-preview`. |
@@ -219,7 +220,9 @@ minutes) with a window a few times longer than the interval, for example
 `MISP_FILTER_PUBLISH_TIMESTAMP=1h`. Indicator IDs are derived from the attribute
 UUID, so anything sent twice by overlapping windows updates the existing indicator.
 Because expiry counts from `valid_from`, older indicators do not need to be sent
-again to stay valid.
+again to stay valid. Events are fetched oldest first, so if a run is interrupted
+the events it did not send are the newest ones, which the next run's window still
+covers; make the window longer than the interval plus the longest run to be sure.
 
 Use `MISP_FILTER_PUBLISH_TIMESTAMP` for the window, not `MISP_FILTER_TIMESTAMP`:
 

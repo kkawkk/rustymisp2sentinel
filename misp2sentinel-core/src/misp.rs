@@ -319,6 +319,11 @@ impl MispClient {
         let mut request = self.build_search_request(filters, page, limit);
         if let Some(obj) = request.as_object_mut() {
             obj.remove("includeEventTags");
+            // The default order names Event fields, which /attributes/restSearch
+            // does not know; an order set in `custom` is kept.
+            if !filters.custom.contains_key("order") {
+                obj.remove("order");
+            }
             obj.insert("to_ids".to_string(), serde_json::json!(0));
         }
         request
@@ -509,6 +514,15 @@ impl MispClient {
                 obj.insert("to_ids".to_string(), serde_json::json!(1));
             }
 
+            // Oldest first on the window field, so a run that stops early
+            // leaves the newest events unsent: those are the ones still
+            // inside the next run's window. `id` makes paging stable.
+            // An `order` in `custom` replaces this.
+            obj.insert(
+                "order".to_string(),
+                serde_json::json!(default_event_order(filters)),
+            );
+
             // Add custom filters
             for (key, value) in &filters.custom {
                 obj.insert(key.clone(), value.clone());
@@ -520,6 +534,20 @@ impl MispClient {
             serde_json::to_string_pretty(&request).unwrap_or_default()
         );
         request
+    }
+}
+
+/// Event order for /events/restSearch: ascending on the field the time window
+/// uses (`publish_timestamp`, else `timestamp`), then `id`. MISP cannot order
+/// events by `date`, so a `from` window orders by `id` alone.
+fn default_event_order(filters: &crate::config::MispFilters) -> &'static str {
+    let has = |key: &str| filters.custom.contains_key(key);
+    if filters.publish_timestamp.is_some() || has("publish_timestamp") {
+        "publish_timestamp asc, id asc"
+    } else if filters.timestamp.is_some() || has("timestamp") {
+        "timestamp asc, id asc"
+    } else {
+        "id asc"
     }
 }
 
@@ -966,5 +994,37 @@ mod tests {
         for key in ["publish_timestamp", "published", "tags", "org"] {
             assert_eq!(sync[key], revoke[key], "{key} differs");
         }
+        assert!(
+            revoke.get("order").is_none(),
+            "Event order sent to attributes"
+        );
+    }
+
+    #[test]
+    fn events_are_ordered_oldest_first_on_the_window_field() {
+        let mut config = MispConfig {
+            url: "https://misp.example".into(),
+            api_key: "k".into(),
+            ..MispConfig::default()
+        };
+        let client = MispClient::new(&config).unwrap();
+        let order = |f: &crate::config::MispFilters| {
+            client.build_search_request(f, 1, 100)["order"].clone()
+        };
+
+        config.filters.from = Some("2024-01-01".into());
+        assert_eq!(order(&config.filters), "id asc");
+        config.filters.timestamp = Some("1d".into());
+        assert_eq!(order(&config.filters), "timestamp asc, id asc");
+        config.filters.publish_timestamp = Some("1h".into());
+        assert_eq!(order(&config.filters), "publish_timestamp asc, id asc");
+
+        config
+            .filters
+            .custom
+            .insert("order".into(), serde_json::json!("id desc"));
+        assert_eq!(order(&config.filters), "id desc");
+        let revoke = client.build_disabled_to_ids_request(&config.filters, 1, 1000);
+        assert_eq!(revoke["order"], "id desc", "custom order is kept");
     }
 }
