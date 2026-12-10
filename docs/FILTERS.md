@@ -50,8 +50,8 @@ MISP_FILTER_THREAT_LEVEL=1,2
 
 | TOML Key | Env Variable | Format | Example | Description |
 |----------|--------------|--------|---------|-------------|
-| `publish_timestamp` | `MISP_FILTER_PUBLISH_TIMESTAMP` | `Nd` or `YYYY-MM-DD` | `7d`, `2024-01-01` | Events published after this time (no default; a time window is required) |
-| `timestamp` | `MISP_FILTER_TIMESTAMP` | `Nd` or `YYYY-MM-DD` | `30d` | Events modified after this time |
+| `publish_timestamp` | `MISP_FILTER_PUBLISH_TIMESTAMP` | Relative (`Nd`, `Nh`, `Nm`), `YYYY-MM-DD` or Unix timestamp | `7d`, `24h`, `2024-01-01` | Events published after this time (no default; a time window is required) |
+| `timestamp` | `MISP_FILTER_TIMESTAMP` | Same as `publish_timestamp` | `30d` | Events modified after this time |
 | `from` | `MISP_FILTER_FROM` | `YYYY-MM-DD` | `2024-01-01` | Events with date >= from |
 | `to` | `MISP_FILTER_TO` | `YYYY-MM-DD` | `2024-12-31` | Events with date <= to |
 
@@ -87,6 +87,19 @@ MISP_FILTER_THREAT_LEVEL=1,2
 | `to_ids` | `MISP_FILTER_TO_IDS` | `true` | Only include IDS-flagged attributes |
 | `enforce_warninglist` | `MISP_FILTER_ENFORCE_WARNINGLIST` | `false` | Apply MISP warninglist filtering |
 | `include_event_tags` | `MISP_FILTER_INCLUDE_EVENT_TAGS` | `true` | Include event-level tags in response |
+
+### Custom Filters
+
+Any other MISP `restSearch` parameter can be passed as is:
+
+| TOML Key | Env Variable | Format | Example |
+|----------|--------------|--------|---------|
+| `[misp.filters.custom]` table | `MISP_FILTER_CUSTOM` | TOML table / `key=value` pairs or a JSON object | `eventid=42,category=Network activity` |
+
+In `key=value` pairs, a value is read as JSON when it parses (numbers, `true`/`false`) and as a string
+otherwise. Use the JSON object form for lists: `{"category": ["Network activity", "Payload delivery"]}`.
+A `publish_timestamp`, `timestamp` or `from` set here also counts as the required time window, and an
+`order` set here replaces the default order (oldest events first on the window field).
 
 ## Common Filter Scenarios
 
@@ -240,6 +253,10 @@ not_orgs = ["TestOrg"]              # Exclude if from any
 # Content filters
 event_info = "ransomware"           # Text search
 threat_level_id = [1, 2]            # 1=High, 2=Med, 3=Low, 4=Undef
+
+# Any other restSearch parameter
+[misp.filters.custom]
+category = ["Network activity", "Payload delivery"]
 ```
 
 ### Environment Variable Reference
@@ -260,8 +277,9 @@ threat_level_id = [1, 2]            # 1=High, 2=Med, 3=Low, 4=Undef
 | `MISP_FILTER_THREAT_LEVEL` | csv | — | Threat levels (1,2,3,4) |
 | `MISP_FILTER_ENFORCE_WARNINGLIST` | bool | `false` | Apply warninglist |
 | `MISP_FILTER_INCLUDE_EVENT_TAGS` | bool | `true` | Include event tags |
+| `MISP_FILTER_CUSTOM` | `key=value` pairs or JSON object | — | Other restSearch parameters |
 
 ## Related Documentation
 
-- [Local Setup Guide](./SETUP_LOCAL.md) - CLI configuration
+- [README](../README.md) - Installation, all settings, scheduled runs
 - [MISP restSearch API](https://www.misp-project.org/openapi/#tag/Events/operation/restSearchEvents) - Full API reference

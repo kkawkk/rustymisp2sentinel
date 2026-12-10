@@ -56,7 +56,7 @@ This one is probably pretty obvious, but we need a MISP-server with a valid URI 
 
 ## Quick Start
 
-1. Download the appropriate binary for your platform from [GitHub Releases](https://github.com/lnfernux/rustymisp2sentinel/releases/latest)
+1. Download the appropriate binary for your platform from [GitHub Releases](https://github.com/kkawkk/rustymisp2sentinel/releases/latest)
 2. Copy the `config.toml.example` file and place it in the same directory as the binary (or you can use environment variables)
 
 ```bash
@@ -130,7 +130,7 @@ docker run --rm \
   -e SENTINEL_WORKSPACE_ID=... -e AZURE_TENANT_ID=... \
   -e AZURE_CLIENT_ID=... -e AZURE_CLIENT_SECRET=... \
   -e LOG_JSON=true \
-  ghcr.io/<owner>/rustymisp2sentinel:latest
+  ghcr.io/kkawkk/rustymisp2sentinel:latest
 ```
 
 The image is `distroless/static` with a statically linked (musl) binary: no libc,
@@ -148,8 +148,6 @@ Tags: `1.2.3`, `1.2`, `1` and `latest` follow releases, `edge` follows `main`.
 ## Documentation
 
 - **[Filter Configuration Guide](docs/FILTERS.md)** - How to configure MISP event filters
-- **[Local/CLI Setup](docs/SETUP_LOCAL.md)** - Running locally on the MISP server
-- **[Architecture](docs/ARCHITECTURE.md)** - System architecture and design
 
 ## Components
 
