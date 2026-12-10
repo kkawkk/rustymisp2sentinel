@@ -48,6 +48,9 @@ clap = { version = "4.5", features = ["derive", "env"] }
 rayon = "1.11"
 futures = "0.3"
 
+# Allocator for static musl builds (musl's own malloc serialises threads)
+mimalloc = { version = "0.1", default-features = false }
+
 # Progress bars and terminal UI
 indicatif = { version = "0.18", features = ["rayon"] }
 console = "0.16"

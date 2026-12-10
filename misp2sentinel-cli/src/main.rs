@@ -8,6 +8,10 @@ use misp2sentinel_core::{Config, Syncer};
 use tracing::{error, info, Level};
 use tracing_subscriber::{fmt, EnvFilter};
 
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 /// MISP to Microsoft Sentinel Threat Intelligence Sync
 #[derive(Parser, Debug)]
 #[command(name = "misp2sentinel")]

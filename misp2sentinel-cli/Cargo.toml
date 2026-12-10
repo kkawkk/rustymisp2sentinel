@@ -19,3 +19,8 @@ tracing-subscriber.workspace = true
 clap.workspace = true
 dotenvy.workspace = true
 anyhow.workspace = true
+
+# musl's malloc takes a global lock, which makes parallel conversion many
+# times slower in the static build; glibc builds keep the system allocator.
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc.workspace = true
