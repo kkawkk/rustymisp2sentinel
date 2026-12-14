@@ -391,4 +391,6 @@ memory, and whether anything is lost along the way.
 
 ## License
 
-MIT
+MIT. See [LICENSE](LICENSE).
+
+Based on [misp2sentinel](https://github.com/cudeso/misp2sentinel) by Koen Van Impe, also MIT-licensed.
