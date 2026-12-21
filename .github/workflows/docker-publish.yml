@@ -4,7 +4,7 @@ name: Build and publish image
 #   1.2.3, 1.2, 1   from a git tag v1.2.3 (plus a GitHub Release with binaries)
 #   latest          the highest released version (never a pre-release, never main)
 #   edge            current main branch, for testing before a release
-# Pull requests are built but not pushed.
+# Pull requests are built and scanned but not pushed.
 on:
   push:
     branches: [main]
@@ -87,21 +87,49 @@ jobs:
 
       # amd64 only: compiling Rust for arm64 under QEMU takes the better part of
       # an hour. To add arm64, set up docker/setup-qemu-action and extend platforms.
-      - name: Build and push
-        id: push
+      # Build once into the runner's Docker so Trivy can scan it before anything
+      # is pushed. Pull requests stop after the scan.
+      - name: Build for scan
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64
-          # Nothing to push for pull requests or manual runs on other branches
-          push: ${{ github.event_name != 'pull_request' && steps.meta.outputs.tags != '' }}
+          load: true
+          push: false
           pull: true
+          tags: misp2sentinel:scan
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Pinned by commit SHA: in March 2026 most trivy-action tags were
+      # force-pushed with malicious code (CVE-2026-33634). v0.36.0 is an
+      # immutable release published after the incident.
+      - name: Scan with Trivy (fail on critical)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.76.2
+          image-ref: misp2sentinel:scan
+          ignore-unfixed: true
+          severity: CRITICAL
+          exit-code: '1'
+          format: table
+
+      # Same inputs as above: the layers come from the build cache. Nothing to
+      # push for pull requests or manual runs on other branches.
+      - name: Push
+        id: push
+        if: github.event_name != 'pull_request' && steps.meta.outputs.tags != ''
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           provenance: mode=max
           sbom: true
           cache-from: type=gha
-          cache-to: type=gha,mode=max
 
       - name: Attest build provenance
         if: github.event_name != 'pull_request' && steps.meta.outputs.tags != ''
