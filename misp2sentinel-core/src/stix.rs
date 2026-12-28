@@ -829,7 +829,11 @@ pub fn create_file_hash_pattern(hash_type: &str, hash_value: &str) -> String {
         "SSDEEP" => "SSDEEP",
         _ => &hash_upper,
     };
-    format!("[file:hashes.'{}' = '{}']", stix_hash_type, hash_value)
+    format!(
+        "[file:hashes.'{}' = '{}']",
+        stix_hash_type,
+        escape_pattern_value(hash_value)
+    )
 }
 
 /// Escape special characters in STIX pattern values
@@ -857,6 +861,12 @@ mod tests {
     fn test_create_file_hash_pattern() {
         let pattern = create_file_hash_pattern("SHA256", "abc123");
         assert_eq!(pattern, "[file:hashes.'SHA-256' = 'abc123']");
+    }
+
+    #[test]
+    fn test_file_hash_pattern_escapes_value() {
+        let pattern = create_file_hash_pattern("MD5", r"a' OR file:name = 'b\");
+        assert_eq!(pattern, r"[file:hashes.'MD5' = 'a\' OR file:name = \'b\\']");
     }
 
     #[test]
