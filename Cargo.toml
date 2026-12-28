@@ -49,7 +49,7 @@ rayon = "1.11"
 futures = "0.3"
 
 # Allocator for static musl builds (musl's own malloc serialises threads)
-mimalloc = { version = "0.1", default-features = false }
+mimalloc = { version = "3.7", default-features = false }
 
 # Progress bars and terminal UI
 indicatif = { version = "0.18", features = ["rayon"] }
