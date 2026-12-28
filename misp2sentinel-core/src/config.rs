@@ -675,6 +675,20 @@ impl Config {
         if self.sentinel.workspace_id.is_empty() {
             return Err(Error::Config("Sentinel workspace ID is required".into()));
         }
+        for (name, is_zero) in [
+            ("page_limit", self.misp.page_limit == 0),
+            ("batch_size", self.sync.batch_size == 0),
+            ("requests_per_minute", self.sync.requests_per_minute == 0),
+            (
+                "concurrent_page_fetches",
+                self.sync.concurrent_page_fetches == 0,
+            ),
+            ("concurrent_uploads", self.sync.concurrent_uploads == 0),
+        ] {
+            if is_zero {
+                return Err(Error::Config(format!("{} must be at least 1", name)));
+            }
+        }
         validate_type_expiration(&self.sync.type_expiration)?;
         let start = self.sync.days_to_expire_start.trim().to_ascii_lowercase();
         if start != "valid_from" && start != "current_date" {
@@ -970,6 +984,36 @@ mod type_filter_tests {
         c.sync.include_types = vec!["ipv4-addr".into()];
         let err = c.validate().unwrap_err().to_string();
         assert!(err.contains("ipv4-addr"), "{err}");
+    }
+
+    #[test]
+    fn zero_limits_are_rejected() {
+        let mut valid = Config::default();
+        valid.misp.url = "https://misp.example".into();
+        valid.misp.api_key = "k".into();
+        valid.sentinel.tenant_id = "t".into();
+        valid.sentinel.client_id = "c".into();
+        valid.sentinel.client_secret = "s".into();
+        valid.sentinel.workspace_id = "w".into();
+        valid.misp.filters.publish_timestamp = Some("1h".into());
+        assert!(valid.validate().is_ok());
+
+        type SetZero = fn(&mut Config);
+        let cases: [(&str, SetZero); 5] = [
+            ("page_limit", |c| c.misp.page_limit = 0),
+            ("batch_size", |c| c.sync.batch_size = 0),
+            ("requests_per_minute", |c| c.sync.requests_per_minute = 0),
+            ("concurrent_page_fetches", |c| {
+                c.sync.concurrent_page_fetches = 0
+            }),
+            ("concurrent_uploads", |c| c.sync.concurrent_uploads = 0),
+        ];
+        for (name, set_zero) in cases {
+            let mut c = valid.clone();
+            set_zero(&mut c);
+            let err = c.validate().unwrap_err().to_string();
+            assert!(err.contains(name), "{err}");
+        }
     }
 }
 

@@ -205,7 +205,7 @@ setting a second time filter narrows the result rather than replacing the first.
 
 An empty value clears an optional filter. An invalid value stops the run with an error
 before anything is fetched: a number that is not a whole number
-(`SYNC_BATCH_SIZE=abc`), a boolean other than `true`/`false` (`SYNC_DRY_RUN=yes`),
+(`SYNC_BATCH_SIZE=abc`), a page, batch, rate or concurrency limit of 0, a boolean other than `true`/`false` (`SYNC_DRY_RUN=yes`),
 a threat level outside 1-4, a `days_to_expire_start` other than `valid_from` or
 `current_date`, or an unknown attribute or STIX type.
 
