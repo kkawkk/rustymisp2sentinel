@@ -80,7 +80,7 @@ impl MispClient {
             // Fetch pages concurrently
             let results: Vec<Result<Vec<MispEvent>>> = stream::iter(pages_to_fetch.clone())
                 .map(|p| self.fetch_page(config, p, limit))
-                .buffer_unordered(concurrent_fetches)
+                .buffered(concurrent_fetches)
                 .collect()
                 .await;
 
@@ -223,7 +223,7 @@ impl MispClient {
 
             let results: Vec<Result<Vec<MispEvent>>> = stream::iter(pages_to_fetch.clone())
                 .map(|p| self.fetch_page(config, p, limit))
-                .buffer_unordered(concurrent_fetches)
+                .buffered(concurrent_fetches)
                 .collect()
                 .await;
 
