@@ -1,7 +1,7 @@
 # Base images are pinned by digest so Dependabot opens a PR whenever one is rebuilt
 # (e.g. Debian security fixes); merging it updates :edge, the next release ships it.
 
-FROM rust:1-slim-trixie@sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819 AS build
+FROM rust:1-slim-trixie@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e AS build
 
 # cargo-auditable embeds the dependency list in the binary, so image scanners
 # such as Trivy can report vulnerable crates, not only OS packages.
