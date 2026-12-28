@@ -15,7 +15,7 @@ page_limit = 100
 # Maximum events to fetch (optional, default: unlimited)
 # max_events = 1000
 # Retries for a MISP page after a network error, timeout, 5xx/429/408 or broken
-# response, with 2 s, 4 s, 8 s ... backoff (default: 3). With stream_pages, a page
+# response, with 2 s, 4 s, 8 s ... backoff (default: 3). A page
 # that still fails is tried again at the end of the run; if it fails again the run
 # exits with an error after uploading everything else.
 page_retries = 3
@@ -124,15 +124,10 @@ concurrent_uploads = 4
 # Can process 1M+ indicators/second on modern hardware
 parallel_conversion = true
 
-# Fetch, convert and upload one group of MISP pages at a time (default: true).
-# Peak memory then depends on page_limit x concurrent_page_fetches instead of the
-# total number of events. Set to false to load all events before uploading.
-stream_pages = true
-
 # After the sync, look up attributes with to_ids turned off in the events the sync
 # selects (same [misp.filters], including the publish_timestamp window) and upload
 # a revoked version of their indicator (same indicator ID, revoked = true,
-# valid_until = now). Needs stream_pages = true. Off by default; enable here or
+# valid_until = now). Off by default; enable here or
 # with SYNC_REVOKE_DISABLED_TO_IDS=true. (default: false)
 revoke_disabled_to_ids = false
 

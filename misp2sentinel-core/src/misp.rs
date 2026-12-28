@@ -6,7 +6,6 @@
 //! Optimized for high throughput with:
 //! - Connection pooling
 //! - Concurrent page fetching
-//! - Streaming response processing
 
 use futures::stream::{self, StreamExt};
 use reqwest::Client;
@@ -42,82 +41,6 @@ impl MispClient {
             base_url: config.url.trim_end_matches('/').to_string(),
             api_key: config.api_key.clone(),
         })
-    }
-
-    /// Fetch events from MISP with concurrent page fetching
-    ///
-    /// This method first determines the total number of pages, then fetches
-    /// them concurrently for maximum throughput.
-    pub async fn fetch_events(&self, config: &MispConfig) -> Result<Vec<MispEvent>> {
-        let limit = config.page_limit;
-        let concurrent_fetches = 4; // Default, can be configured
-
-        // First, get page 1 to determine if we need more pages
-        info!("Fetching initial MISP events page (limit: {})", limit);
-        let first_page = self.fetch_page(config, 1, limit).await?;
-        let first_count = first_page.len();
-
-        info!("First page returned {} events", first_count);
-
-        if first_count < limit as usize {
-            // All events fit in first page
-            return Ok(first_page);
-        }
-
-        // We need to fetch more pages concurrently
-        info!(
-            "Fetching remaining pages concurrently (concurrency: {})",
-            concurrent_fetches
-        );
-
-        let mut all_events = first_page;
-        let mut page = 2u32;
-
-        loop {
-            // Create a batch of page numbers to fetch
-            let pages_to_fetch: Vec<u32> = (page..page + concurrent_fetches as u32).collect();
-
-            // Fetch pages concurrently
-            let results: Vec<Result<Vec<MispEvent>>> = stream::iter(pages_to_fetch.clone())
-                .map(|p| self.fetch_page(config, p, limit))
-                .buffered(concurrent_fetches)
-                .collect()
-                .await;
-
-            let mut any_page_had_results = false;
-            let mut all_pages_full = true;
-
-            for (i, result) in results.into_iter().enumerate() {
-                match result {
-                    Ok(events) => {
-                        let count = events.len();
-                        info!("Page {} returned {} events", pages_to_fetch[i], count);
-
-                        if count > 0 {
-                            any_page_had_results = true;
-                            all_events.extend(events);
-                        }
-
-                        if count < limit as usize {
-                            all_pages_full = false;
-                        }
-                    }
-                    Err(e) => {
-                        warn!("Error fetching page {}: {}", pages_to_fetch[i], e);
-                        all_pages_full = false;
-                    }
-                }
-            }
-
-            if !any_page_had_results || !all_pages_full {
-                break;
-            }
-
-            page += concurrent_fetches as u32;
-        }
-
-        info!("Total events fetched: {}", all_events.len());
-        Ok(all_events)
     }
 
     /// Fetch one group of pages (`first_page` .. `first_page + concurrent_fetches`)
@@ -176,95 +99,6 @@ impl MispClient {
     /// Fetch one page (with retries), for a second attempt at a failed page.
     pub async fn refetch_page(&self, config: &MispConfig, page: u32) -> Result<Vec<MispEvent>> {
         self.fetch_page(config, page, config.page_limit).await
-    }
-
-    /// Fetch events concurrently with configurable concurrency
-    pub async fn fetch_events_concurrent(
-        &self,
-        config: &MispConfig,
-        concurrent_fetches: usize,
-    ) -> Result<Vec<MispEvent>> {
-        let limit = config.page_limit;
-        let max_events = config.max_events;
-
-        // First, get page 1 to determine if we need more pages
-        info!("Fetching initial MISP events page (limit: {})", limit);
-        let first_page = self.fetch_page(config, 1, limit).await?;
-        let first_count = first_page.len();
-
-        info!("First page returned {} events", first_count);
-
-        // If max_events is set and we have enough, return early
-        if let Some(max) = max_events {
-            if first_count >= max as usize {
-                info!("Limiting to {} events (max_events setting)", max);
-                return Ok(first_page.into_iter().take(max as usize).collect());
-            }
-        }
-
-        if first_count < limit as usize {
-            return Ok(first_page);
-        }
-
-        let mut all_events = first_page;
-        let mut page = 2u32;
-
-        loop {
-            // Check if we've reached max_events limit
-            if let Some(max) = max_events {
-                if all_events.len() >= max as usize {
-                    info!("Reached max_events limit ({}), stopping fetch", max);
-                    all_events.truncate(max as usize);
-                    break;
-                }
-            }
-
-            let pages_to_fetch: Vec<u32> = (page..page + concurrent_fetches as u32).collect();
-
-            let results: Vec<Result<Vec<MispEvent>>> = stream::iter(pages_to_fetch.clone())
-                .map(|p| self.fetch_page(config, p, limit))
-                .buffered(concurrent_fetches)
-                .collect()
-                .await;
-
-            let mut any_page_had_results = false;
-            let mut all_pages_full = true;
-
-            for (i, result) in results.into_iter().enumerate() {
-                match result {
-                    Ok(events) => {
-                        let count = events.len();
-                        if count > 0 {
-                            any_page_had_results = true;
-                            all_events.extend(events);
-                        }
-                        if count < limit as usize {
-                            all_pages_full = false;
-                        }
-                    }
-                    Err(e) => {
-                        warn!("Error fetching page {}: {}", pages_to_fetch[i], e);
-                        all_pages_full = false;
-                    }
-                }
-            }
-
-            if !any_page_had_results || !all_pages_full {
-                break;
-            }
-
-            page += concurrent_fetches as u32;
-        }
-
-        // Final truncation in case we went over
-        if let Some(max) = max_events {
-            if all_events.len() > max as usize {
-                all_events.truncate(max as usize);
-            }
-        }
-
-        info!("Total events fetched: {}", all_events.len());
-        Ok(all_events)
     }
 
     /// Fetch a single page of events, retrying transient failures

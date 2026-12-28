@@ -216,12 +216,6 @@ pub struct SyncConfig {
     #[serde(default = "default_true")]
     pub parallel_conversion: bool,
 
-    /// Fetch, convert and upload one group of MISP pages at a time (default: true).
-    /// Peak memory then depends on page_limit x concurrent_page_fetches, not on
-    /// the total number of events. Set to false to load everything first.
-    #[serde(default = "default_true")]
-    pub stream_pages: bool,
-
     /// After the sync, revoke the indicators of attributes whose to_ids flag is
     /// off in the events the sync selects (same MISP filters, such as the
     /// publish_timestamp window). Off by default; enable with
@@ -420,7 +414,6 @@ impl Default for SyncConfig {
             concurrent_page_fetches: default_concurrent_page_fetches(),
             concurrent_uploads: default_concurrent_uploads(),
             parallel_conversion: true,
-            stream_pages: true,
             revoke_disabled_to_ids: false,
             verbose: false,
             flatten_attributes: true,
@@ -573,7 +566,6 @@ impl Config {
         )?;
         env_parse("SYNC_CONCURRENT_UPLOADS", &mut s.concurrent_uploads)?;
         env_parse("SYNC_PARALLEL_CONVERSION", &mut s.parallel_conversion)?;
-        env_parse("SYNC_STREAM_PAGES", &mut s.stream_pages)?;
         env_parse("SYNC_REVOKE_DISABLED_TO_IDS", &mut s.revoke_disabled_to_ids)?;
         env_parse("SYNC_VERBOSE", &mut s.verbose)?;
         env_parse("SYNC_FLATTEN_ATTRIBUTES", &mut s.flatten_attributes)?;

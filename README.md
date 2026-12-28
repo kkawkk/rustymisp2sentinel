@@ -9,7 +9,7 @@ This fork of [lnfernux/rustymisp2sentinel](https://github.com/lnfernux/rustymisp
 | Change | What it does |
 |---|---|
 | Lower memory use | Events are freed right after STIX conversion, and indicators are moved into upload batches instead of copied. |
-| Page streaming | MISP pages are fetched, converted and uploaded a few at a time (`stream_pages`, on by default). Peak memory depends on `page_limit` × `concurrent_page_fetches`, not on the total number of events: about 270 MB for 1M attributes instead of 4.2 GB. |
+| Page streaming | MISP pages are fetched, converted and uploaded a few at a time. Peak memory depends on `page_limit` × `concurrent_page_fetches`, not on the total number of events: about 270 MB for 1M attributes instead of 4.2 GB. |
 | 429 handling | A rate-limited batch is retried after `Retry-After`, and all upload workers pause together. Upstream counts a 429 batch as failed and drops it. |
 | MISP page recovery | A failed page is retried with backoff (`page_retries`, default 3), and pages that still fail are fetched again at the end of the run. If any page is still missing, the run exits with an error that lists it. |
 | Expiry from `valid_from` | `valid_until` is `valid_from` (MISP `first_seen`, else the attribute timestamp) plus `days_to_expire` or the per-type value from `type_expiration`. Indicators that have already expired are not uploaded. `days_to_expire_start = "current_date"` restores counting from the run date. |
@@ -310,7 +310,6 @@ days_to_expire_start = "valid_from"
 |----------|---------|-------------|
 | `SYNC_INCLUDE_TYPES` | `all` | MISP attribute types to send: `all`, or a comma-separated list such as `ip-dst,domain,url,sha256`. Unknown types stop the run with an error |
 | `SYNC_EXCLUDE_TYPES` | empty | MISP attribute types never to send, applied after `SYNC_INCLUDE_TYPES` |
-| `SYNC_STREAM_PAGES` | `true` | Process MISP pages as they arrive instead of loading all events first |
 | `MISP_PAGE_RETRIES` | `3` | Retries per failed MISP page (backoff 2, 4, 8 s), plus one final pass |
 | `SYNC_DAYS_TO_EXPIRE` | `50` | Indicator lifetime in days, unless `SYNC_TYPE_EXPIRATION` sets one for the type |
 | `SYNC_TYPE_EXPIRATION` | empty | Per-type lifetime in days, as `type:days` pairs, e.g. `ipv4-addr:180,ipv6-addr:180,domain-name:180,url:365` |
@@ -326,7 +325,7 @@ days_to_expire_start = "valid_from"
 | `SYNC_DRY_RUN` | `false` | Fetch and convert, but upload nothing |
 | `LOG_JSON` | `false` | Write logs as JSON lines |
 | `VERBOSE` | `false` | Debug-level logging (`RUST_LOG` also works) |
-| `MISP_PAGE_LIMIT` | `100` | Events per MISP page. With `SYNC_STREAM_PAGES`, peak memory scales with this times `SYNC_CONCURRENT_PAGE_FETCHES` |
+| `MISP_PAGE_LIMIT` | `100` | Events per MISP page. Peak memory scales with this times `SYNC_CONCURRENT_PAGE_FETCHES` |
 | `MISP_MAX_EVENTS` | unlimited | Stop after this many events (for testing) |
 | `SENTINEL_SOURCE_SYSTEM` | `MISP` | Source system name set on uploaded indicators |
 | `SENTINEL_API_VERSION` | `2024-02-01-preview` | STIX Objects upload API version |
@@ -337,7 +336,7 @@ days_to_expire_start = "valid_from"
 | `SYNC_DEFAULT_CONFIDENCE` | `50` | Confidence (0-100) set on uploaded indicators |
 
 These are accepted for compatibility but currently have no effect:
-`SYNC_VERBOSE`, `SYNC_FLATTEN_ATTRIBUTES`, `SYNC_IGNORE_LOCAL_TAGS`,
+`SYNC_VERBOSE`, `SYNC_STREAM_PAGES`, `SYNC_FLATTEN_ATTRIBUTES`, `SYNC_IGNORE_LOCAL_TAGS`,
 `SYNC_WRITE_PARSED_INDICATORS` and `SYNC_WRITE_PARSED_EVENT_IDS`.
 
 ## Performance & Benchmarks

@@ -24,24 +24,6 @@ impl ProgressTracker {
         }
     }
 
-    /// Create a spinner for indeterminate operations
-    pub fn create_spinner(&self, message: &str) -> ProgressBar {
-        if !self.enabled {
-            return ProgressBar::hidden();
-        }
-
-        let spinner = self.multi.add(ProgressBar::new_spinner());
-        spinner.set_style(
-            ProgressStyle::default_spinner()
-                .tick_chars("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
-                .template("{spinner:.cyan} {msg}")
-                .unwrap(),
-        );
-        spinner.set_message(message.to_string());
-        spinner.enable_steady_tick(Duration::from_millis(100));
-        spinner
-    }
-
     /// Create a progress bar for fetch operations (page-based)
     pub fn create_fetch_progress(&self, message: &str) -> ProgressBar {
         if !self.enabled {
@@ -59,22 +41,6 @@ impl ProgressTracker {
         );
         pb.set_message(message.to_string());
         pb.enable_steady_tick(Duration::from_millis(100));
-        pb
-    }
-
-    /// Create a progress bar for conversion operations
-    pub fn create_conversion_progress(&self, total: u64) -> ProgressBar {
-        if !self.enabled {
-            return ProgressBar::hidden();
-        }
-
-        let pb = self.multi.add(ProgressBar::new(total));
-        pb.set_style(
-            ProgressStyle::default_bar()
-                .template("{spinner:.green} Converting events [{elapsed_precise}] {wide_bar:.green/white} {pos}/{len} ({percent}%) | {per_sec} events/sec")
-                .unwrap()
-                .progress_chars("█▓▒░"),
-        );
         pb
     }
 

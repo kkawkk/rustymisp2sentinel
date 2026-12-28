@@ -61,167 +61,8 @@ impl Syncer {
         })
     }
 
-    /// Run the synchronization process
-    pub async fn run(&mut self) -> Result<SyncResult> {
-        if self.config.sync.stream_pages {
-            return self.run_streaming().await;
-        }
-
-        let total_start = Instant::now();
-        info!("Starting MISP to Sentinel synchronization");
-
-        // Phase 1: Fetch events from MISP (with concurrent page fetching)
-        let fetch_spinner = self.progress.create_spinner("Fetching events from MISP...");
-        let fetch_start = Instant::now();
-        let events = self
-            .misp_client
-            .fetch_events_concurrent(&self.config.misp, self.config.sync.concurrent_page_fetches)
-            .await?;
-        let fetch_duration = fetch_start.elapsed();
-        fetch_spinner.finish_and_clear();
-
-        self.progress.println(&format!(
-            "✓ Fetched {} events from MISP in {:.2}s",
-            events.len(),
-            fetch_duration.as_secs_f64()
-        ));
-        info!(
-            "Fetched {} events from MISP in {:.2}s",
-            events.len(),
-            fetch_duration.as_secs_f64()
-        );
-
-        // Phase 2: Convert to STIX indicators (parallel or sequential based on config)
-        let convert_pb = self
-            .progress
-            .create_conversion_progress(events.len() as u64);
-        let convert_start = Instant::now();
-        let indicators = if self.config.sync.parallel_conversion {
-            self.convert_events_to_indicators_parallel_with_progress(&events, &convert_pb)?
-        } else {
-            self.convert_events_to_indicators(&events)?
-        };
-        let convert_duration = convert_start.elapsed();
-        convert_pb.finish_and_clear();
-
-        // Raw MISP events are not needed after conversion: free them before the
-        // (possibly long, rate-limited) upload phase.
-        let events_count = events.len();
-        drop(events);
-
-        let conversion_rate = indicators.len() as f64 / convert_duration.as_secs_f64().max(0.001);
-        self.progress.println(&format!(
-            "✓ Converted to {} STIX indicators in {:.2}s ({:.0} ind/sec)",
-            indicators.len(),
-            convert_duration.as_secs_f64(),
-            conversion_rate
-        ));
-        info!(
-            "Converted to {} STIX indicators in {:.2}s ({:.0} indicators/sec)",
-            indicators.len(),
-            convert_duration.as_secs_f64(),
-            conversion_rate
-        );
-
-        if self.config.sync.dry_run {
-            let total_duration = total_start.elapsed();
-            info!(
-                "Dry run mode - skipping upload. Total time: {:.2}s",
-                total_duration.as_secs_f64()
-            );
-            self.progress.print_dry_run_summary(
-                events_count,
-                indicators.len(),
-                total_duration.as_secs_f64(),
-            );
-
-            // Print estimated upload time
-            let num_batches =
-                (indicators.len() as f64 / self.config.sync.batch_size as f64).ceil() as usize;
-            let seconds_per_batch = 60.0 / self.config.sync.requests_per_minute as f64;
-            let estimated_seconds =
-                num_batches as f64 * seconds_per_batch / self.config.sync.concurrent_uploads as f64;
-            let estimated_msg = format!(
-                "  → Estimated upload time: {:.0}s ({} batches @ {:.2}s each, {} concurrent)",
-                estimated_seconds,
-                num_batches,
-                seconds_per_batch,
-                self.config.sync.concurrent_uploads
-            );
-            self.progress.println(&estimated_msg);
-            info!("{}", estimated_msg);
-
-            return Ok(SyncResult {
-                events_processed: events_count,
-                indicators_created: indicators.len(),
-                upload_stats: None,
-            });
-        }
-
-        // Phase 3: Upload to Sentinel (with concurrent batch uploads)
-        let sentinel_client = self
-            .sentinel_client
-            .as_mut()
-            .ok_or_else(|| Error::Config("Sentinel client not initialized".into()))?;
-
-        // Calculate and show estimated time
-        let num_batches =
-            (indicators.len() as f64 / self.config.sync.batch_size as f64).ceil() as usize;
-        let estimated_seconds = num_batches as f64
-            * (60.0 / self.config.sync.requests_per_minute as f64)
-            / self.config.sync.concurrent_uploads as f64;
-        self.progress.println(&format!(
-            "→ Starting upload: {} indicators in {} batches (~{:.0}s estimated)",
-            indicators.len(),
-            num_batches,
-            estimated_seconds
-        ));
-
-        let upload_pb = self
-            .progress
-            .create_upload_progress(indicators.len() as u64);
-        let batch_pb = self.progress.create_batch_progress(
-            (indicators.len() as f64 / self.config.sync.batch_size as f64).ceil() as u64,
-        );
-
-        let upload_start = Instant::now();
-        let upload_stats = sentinel_client
-            .upload_indicators_concurrent_with_progress(
-                indicators,
-                self.config.sync.batch_size,
-                self.config.sync.requests_per_minute,
-                self.config.sync.concurrent_uploads,
-                upload_pb.clone(),
-                batch_pb.clone(),
-            )
-            .await?;
-        let upload_duration = upload_start.elapsed();
-        upload_pb.finish_and_clear();
-        batch_pb.finish_and_clear();
-
-        let total_duration = total_start.elapsed();
-        info!(
-            "Upload completed in {:.2}s. Total sync time: {:.2}s",
-            upload_duration.as_secs_f64(),
-            total_duration.as_secs_f64()
-        );
-
-        self.progress.print_summary(
-            events_count,
-            upload_stats.total_indicators,
-            upload_stats.successful,
-            upload_stats.failed,
-            total_duration.as_secs_f64(),
-        );
-
-        Ok(SyncResult {
-            events_processed: events_count,
-            indicators_created: upload_stats.total_indicators,
-            upload_stats: Some(upload_stats),
-        })
-    }
-
-    /// Fetch, convert and upload one group of MISP pages at a time.
+    /// Run the synchronization: fetch, convert and upload one group of MISP
+    /// pages at a time.
     ///
     /// Only the current group's events and indicators are in memory. Patterns
     /// already sent in this run are remembered as 64-bit hashes, so duplicates
@@ -232,15 +73,15 @@ impl Syncer {
     /// end, and if any still fail the run returns an error listing them.
     /// Indicator IDs are derived from MISP attribute UUIDs, so the next run
     /// fills the gap without creating duplicates.
-    async fn run_streaming(&mut self) -> Result<SyncResult> {
+    pub async fn run(&mut self) -> Result<SyncResult> {
         let total_start = Instant::now();
-        info!("Starting MISP to Sentinel synchronization (streaming pages)");
+        info!("Starting MISP to Sentinel synchronization");
 
         let group = self.config.sync.concurrent_page_fetches.max(1);
         let max_events = self.config.misp.max_events.map(|m| m as usize);
         let dry_run = self.config.sync.dry_run;
 
-        let mut st = StreamState {
+        let mut st = SyncState {
             seen: HashSet::new(),
             totals: UploadStats::default(),
             events_count: 0,
@@ -355,7 +196,7 @@ impl Syncer {
     /// off in the events selected by the MISP filters. The indicator ID is derived
     /// from the attribute UUID, so the revoked object replaces the one uploaded
     /// while the attribute was still an IDS indicator.
-    async fn revoke_disabled_to_ids(&mut self, st: &mut StreamState) -> Result<()> {
+    async fn revoke_disabled_to_ids(&mut self, st: &mut SyncState) -> Result<()> {
         let attrs = self
             .misp_client
             .fetch_disabled_to_ids(&self.config.misp)
@@ -413,7 +254,7 @@ impl Syncer {
 
     /// Convert one batch of events, skip patterns already sent in this run, and
     /// upload the rest (unless dry run).
-    async fn process_events(&mut self, events: Vec<MispEvent>, st: &mut StreamState) -> Result<()> {
+    async fn process_events(&mut self, events: Vec<MispEvent>, st: &mut SyncState) -> Result<()> {
         st.events_count += events.len();
         let hidden_pb = indicatif::ProgressBar::hidden();
         let converted = if self.config.sync.parallel_conversion {
@@ -971,8 +812,8 @@ impl SyncResult {
     }
 }
 
-/// Running state of a streaming sync
-struct StreamState {
+/// Running state of a sync
+struct SyncState {
     seen: HashSet<u64>,
     totals: UploadStats,
     events_count: usize,
